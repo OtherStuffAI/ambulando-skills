@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Document installation from the GitHub tag archive so npm installs the package into the global prefix.
+
 ## 0.2.0
 
 - Add OpenCode, Goose, Pi and Google Antigravity skill targets alongside Claude and Codex.
