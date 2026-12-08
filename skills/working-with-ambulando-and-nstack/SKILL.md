@@ -5,11 +5,11 @@ description: Start Ambulando/NStack work by resolving the current operating cont
 
 # Working with Ambulando and NStack
 
-Load this skill as Step 1 before acting on an Ambulando/NStack request, in both Claude and Codex. Read the full workflow; a skill catalogue entry alone does not load its instructions.
+Load this skill as Step 1 before acting on an Ambulando/NStack request. Read the full workflow; a skill catalogue entry alone does not load its instructions.
 
 ## Resolve context and discover operations
 
-Run `ambulando --help`, `ambulando flightdeck --help`, then `ambulando flightdeck context --json`. In an Autopilot checkout, `bun clis/ambulando.ts` uses the same commands. Use `ambulando skills check --target both` to identify missing or divergent managed installations.
+Run `ambulando --help`, `ambulando flightdeck --help`, then `ambulando flightdeck context --json`. In an Autopilot checkout, `bun clis/ambulando.ts` uses the same commands. Check your installation with `ambulando skills check --target <harness>`.
 
 Read the returned workspace, scope, channel, thread and task routing. A bound managed session uses its existing broker capability; authorization and record access remain with NStack. Missing context is a concrete setup error: report the missing field rather than inventing IDs, using old localhost helpers, or requesting private keys.
 
@@ -25,7 +25,7 @@ Read the authoritative source discussion and its attachment metadata. Download a
 ambulando flightdeck attachment download <storage-object-id> --message <source-message-id> --workspace <workspace-id> --out <new-local-path> --json
 ```
 
-The CLI verifies attachment membership and uses authenticated storage; it refuses to overwrite a file. Inspect the saved image with the harness image reader (Claude `Read`, Codex `view_image`); a filename or storage URL alone is not vision input. For channel Files use `flightdeck file download <file-id> --out <new-local-path>`. Downloading private bytes does not publish them. Keep private scratch outputs in approved ignored storage and clean disposable copies after use.
+The CLI verifies attachment membership and uses authenticated storage; it refuses to overwrite a file. Inspect the saved image with your harness’s image reader; a filename or storage URL alone is not vision input. For channel Files use `flightdeck file download <file-id> --out <new-local-path>`. Downloading private bytes does not publish them. Keep private scratch outputs in approved ignored storage and clean disposable copies after use.
 
 ## Act through the owning workflow
 
