@@ -9,7 +9,7 @@ Requires Node.js 18+, npm and Bun on PATH. The skill installer and checker use
 Node.js. Flight Deck and other operational commands also need Bun.
 
 ```sh
-npm install --global 'git+https://github.com/OtherStuffAI/ambulando-skills.git#v0.2.0'
+npm install --global 'https://codeload.github.com/OtherStuffAI/ambulando-skills/tar.gz/refs/tags/v0.2.1'
 ambulando --version
 ambulando skills install --target all
 ambulando skills check --target all
