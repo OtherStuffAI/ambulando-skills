@@ -1,0 +1,15 @@
+{
+  "name": "ambulando-skills",
+  "version": "0.1.0",
+  "description": "Ambulando CLI and shared operating skills for Ambulando and NStack",
+  "type": "module",
+  "bin": { "ambulando": "bin/ambulando.mjs" },
+  "scripts": {
+    "prepack": "node scripts/verify-cli.mjs",
+    "test": "node --test scripts/install-skills.test.mjs"
+  },
+  "files": ["bin/", "cli/", "skills/", "scripts/install-skills.mjs", "LICENSE", "README.md"],
+  "engines": { "node": ">=18" },
+  "repository": { "type": "git", "url": "https://github.com/OtherStuffAI/ambulando-skills.git" },
+  "license": "MIT"
+}

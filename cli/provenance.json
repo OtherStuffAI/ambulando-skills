@@ -1,0 +1,8 @@
+{
+  "repository": "Autopilot",
+  "commit": "e79ba1a08af6e4db116323b5d4da5342c133c943",
+  "entrypoint": "clis/ambulando.ts",
+  "bunVersion": "1.4.4",
+  "lockSha256": "685cc908b0645a4bebf216f8f3bb65c41ed3768afa51d5993724074c8da80d1b",
+  "sha256": "78665ff53a1b843d69236d3ecfbf1b5e4a7d6f885f0826b903dc7ef03061dfea"
+}

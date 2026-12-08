@@ -1,0 +1,47 @@
+---
+name: working-with-ambulando-and-nstack
+description: Start Ambulando/NStack work by resolving the current operating context, discovering supported CLI operations, reading chats and attachments, and choosing the relevant record workflow. Load before acting on NStack-delivered requests.
+---
+
+# Working with Ambulando and NStack
+
+Load this skill as Step 1 before acting on an Ambulando/NStack request, in both Claude and Codex. Read the full workflow; a skill catalogue entry alone does not load its instructions.
+
+## Resolve context and discover operations
+
+Run `ambulando --help`, `ambulando flightdeck --help`, then `ambulando flightdeck context --json`. In an Autopilot checkout, `bun clis/ambulando.ts` uses the same commands. Use `ambulando skills check --target both` to identify missing or divergent managed installations.
+
+Read the returned workspace, scope, channel, thread and task routing. A bound managed session uses its existing broker capability; authorization and record access remain with NStack. Missing context is a concrete setup error: report the missing field rather than inventing IDs, using old localhost helpers, or requesting private keys.
+
+Inside the current workspace, use `flightdeck scopes list`, then `flightdeck channels list --scope <scope-id>`; use `--workspace <workspace-id>` when explicit routing is needed. A denied global `workspaces list` does not imply channel access is denied. Use `threads list`, `thread read`, `tasks list`, `docs list` and `files list` with the appropriate channel. Inspect completeness/cursors and read every source page before claiming a full discussion or absence.
+
+A native chat reference containing `channel-id#message-id` identifies a message, not a thread. Use `flightdeck message show <message-id>` to resolve its canonical channel/thread before reading the full thread. Keep source IDs distinct from destination IDs.
+
+## Read attachments and pictures
+
+Read the authoritative source discussion and its attachment metadata. Download a message attachment with:
+
+```sh
+ambulando flightdeck attachment download <storage-object-id> --message <source-message-id> --workspace <workspace-id> --out <new-local-path> --json
+```
+
+The CLI verifies attachment membership and uses authenticated storage; it refuses to overwrite a file. Inspect the saved image with the harness image reader (Claude `Read`, Codex `view_image`); a filename or storage URL alone is not vision input. For channel Files use `flightdeck file download <file-id> --out <new-local-path>`. Downloading private bytes does not publish them. Keep private scratch outputs in approved ignored storage and clean disposable copies after use.
+
+## Act through the owning workflow
+
+- Chat/task work, comments, supervised implementation and same-thread reporting: load `flight-deck-workflow` and its relevant references.
+- Channel Docs, whiteboards, HTML or System Flows: load `ambulando-artefacts` before saving. Preserve record identity, editing base, revision and access; read back the accepted save.
+- Explicit canvas layout or native naplet references: load `ambulando-canvas`.
+- Scope component/reference discovery or edits: load `context-exploration`.
+- Active Autopilot queue or manager/worker communication: load `wingman-sessions`; consume only your exact incorporated revisions and retain unfinished obligations.
+- Platform implementation: load `wingman-be-free-platform`; independent NStack integrations follow their repository's `building-with-nstack` guidance.
+
+Keep the user’s authorized destination and execution scope. Return channel artefacts as `@[Title](mention:file:<verified-file-id>)` and ordinary Docs as `@[Title](mention:doc:<verified-doc-id>)`, with saved revision/access mode. Service URLs are for API/provenance or explicitly requested browser sharing.
+
+## Errors and credential boundaries
+
+Report the exact failing operation and returned code/status. Distinguish unsupported commands, missing context, inaccessible source records, concurrency conflicts and broker policy denial. Use current help and supported routes to recover; a single failed operation does not establish general incapacity. An uncertain write requires readback before retry. A conflicting editing revision requires reconciliation, not a refreshed token on the same stale draft.
+
+Use authorized credentials only through operations the installed broker actually exposes. Credential resolution depends on reference, owner and workspace; `secret_not_found` alone does not establish export permission or a cache/restart problem. Preserve raw-return-disabled policy. This package does not implement non-exporting credential HTTP requests or safe namespace diagnostics; report that capability gap rather than returning a secret or pretending signing performs a service request. Never widen access to make a request succeed.
+
+Installing the package or skills does not activate server changes. Report source, installed CLI/skills and live harness verification separately; follow the existing platform restart authority.
