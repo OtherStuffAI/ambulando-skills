@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Add OpenCode, Goose, Pi and Google Antigravity skill targets alongside Claude and Codex.
+- Add `--target all` and retain `--target both` as the default Claude and Codex selection.
+- Use the current shared Codex user skill directory by default and retain explicit Codex directory overrides.
+- Add installer help and a package version command that run without Bun.
+
 ## 0.1.0
 
 - Publish one Ambulando package containing the CLI and operating skills for Claude and Codex.
