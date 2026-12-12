@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Document routed agent mentions using the bundled CLI in place of a machine-specific helper example.
+
 ## 0.2.1
 
 - Document installation from the GitHub tag archive so npm installs the package into the global prefix.

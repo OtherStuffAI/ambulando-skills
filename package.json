@@ -1,6 +1,6 @@
 {
   "name": "ambulando-skills",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Ambulando CLI and shared operating skills for Ambulando and NStack",
   "type": "module",
   "bin": { "ambulando": "bin/ambulando.mjs" },
