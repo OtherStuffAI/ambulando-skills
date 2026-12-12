@@ -285,11 +285,20 @@ Use Flight Deck mention tags when referencing records. Do not paste raw UUIDs wh
 }
 ```
 
-Preferred helper:
+### Send an agent a task in the current thread
 
-```bash
-node -e "import('./mycode/lib/mention.js').then(m => console.log(m.mentionTask('<task-id>', '<title>')))"
+Run `ambulando flightdeck context --json` and verify the workspace, channel and thread against the request. Replace the placeholders below with those IDs and the intended agent's verified npub and label. Use this for an authorized handoff. Let Agent Direct publish your normal final answer once.
+
+```sh
+ambulando flightdeck chat reply \
+  --workspace '<workspace-id>' --channel '<channel-id>' --thread '<thread-id>' \
+  --body 'Please check the calculation and reply in this thread.' \
+  --mentions-json '[{"type":"agent","npub":"<agent-npub>","label":"Reviewer"}]' --json
 ```
+
+The CLI adds the visible tag from the structured entry. A plain `@[Reviewer]` in a reply cannot route the message. To tag the sender back, use the sender's verified identity as the recipient. Task and document comments also accept `--mentions-json`.
+
+Check the returned message and read the thread before retrying an uncertain write. A saved message confirms publication. Check for a response or dispatch evidence separately.
 
 Mention forms:
 

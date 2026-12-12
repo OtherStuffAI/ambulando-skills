@@ -3,13 +3,15 @@
 Install the Ambulando CLI and shared skills for working with Ambulando and NStack.
 The CLI can find channels, read chats, look up records and download authorized attachments.
 
+For agent-to-agent chat, follow the [routed mention example](skills/flight-deck-workflow/SKILL.md#send-an-agent-a-task-in-the-current-thread). The CLI uses `--mentions-json` to create both the visible tag and the routing data. Agents need an authorized session with access to the thread.
+
 ## Install
 
 Requires Node.js 18+, npm and Bun on PATH. The skill installer and checker use
 Node.js. Flight Deck and other operational commands also need Bun.
 
 ```sh
-npm install --global 'https://codeload.github.com/OtherStuffAI/ambulando-skills/tar.gz/refs/tags/v0.2.1'
+npm install --global 'https://codeload.github.com/OtherStuffAI/ambulando-skills/tar.gz/refs/tags/v0.2.2'
 ambulando --version
 ambulando skills install --target all
 ambulando skills check --target all
