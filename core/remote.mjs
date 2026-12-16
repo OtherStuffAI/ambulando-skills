@@ -15,6 +15,11 @@ const DOC_FORMAT = 'document_content_v1';
 const DOC_MIME = 'application/vnd.wingman.flightdeck.document-content+json';
 const MAX_PAGES = 500;
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+// Tower's workspace search accepts limit 1-5.
+const SEARCH_MAX_LIMIT = 5;
+// Task metadata keys for which Tower's task PATCH checks row_version itself (Tower
+// task-relationships.ts hasTaskRelationships, plus assigned_to_npub). Other fields are last-writer-wins.
+const NSTACK_VERSIONED_TASK_METADATA = ['assigned_to_npub', 'parent_task_id', 'predecessor_task_ids'];
 
 /** Parse CLI-style argv: positionals plus --flag value / --flag=value / boolean --flag. */
 export function parseArgs(argv) {
@@ -91,6 +96,27 @@ function decodeDocBody(result) {
   }
 }
 
+/**
+ * Refuse a task write from a version that is already stale. NStack does not compare row_version
+ * for task state or title/description/priority, so this read-then-write check narrows, but cannot
+ * close, the window for a concurrent writer.
+ */
+async function refuseStaleTask(r, f, taskId, rowVersion) {
+  const current = await r.http.request('GET', `${r.ws(f)}/tasks/${taskId}`);
+  const currentVersion = Number(current?.task?.row_version);
+  if (Number.isSafeInteger(currentVersion) && currentVersion !== rowVersion) {
+    throw remoteError('stale_row_version', `Task row_version is stale: you read ${rowVersion}, NStack has ${currentVersion}. Re-read the task and retry.`, {
+      status: 409, conflict: true, details: { current_row_version: currentVersion, submitted_row_version: rowVersion },
+    });
+  }
+}
+
+/** Workspace id from a Tower workspace summary (identity.workspace_id) or a flat row. */
+export function workspaceIdOf(w) {
+  const raw = w?.identity?.workspace_id ?? w?.workspace_id ?? w?.id;
+  return typeof raw === 'string' && raw ? raw : null;
+}
+
 class Remote {
   constructor(ctx) {
     if (!ctx || typeof ctx !== 'object') throw remoteError('invalid_context', 'remote context is required');
@@ -123,15 +149,26 @@ class Remote {
     return `${PG}/workspaces/${this.workspace(flags)}`;
   }
 
+  /**
+   * Write to the local cache without ever losing a successful NStack read: NStack is authoritative,
+   * so a cache failure is reported alongside the payload instead of replacing it.
+   */
+  async cacheWrite(kind, rows, scope) {
+    if (!this.store) return null;
+    try {
+      await this.store.upsert(kind, rows, scope);
+      return null;
+    } catch (error) {
+      return { stored: false, kind, code: error.code ?? 'cache_write_failed', message: error.message };
+    }
+  }
+
   /** Signed GET with response caching and offline fallback to the last cached response. */
   async read(path, query, { workspace = null } = {}) {
     const key = `GET ${path}?${new URLSearchParams(Object.entries(query ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString()}`;
+    let payload;
     try {
-      const payload = await this.http.request('GET', path, { query });
-      if (this.store) {
-        await this.store.upsert('remote_cache', [{ key, backend: this.http.origin, workspace_id: workspace, path, fetched_at: new Date().toISOString(), body: JSON.stringify(payload) }], { workspace, backend: this.http.origin });
-      }
-      return payload;
+      payload = await this.http.request('GET', path, { query });
     } catch (error) {
       if (!error.offline || !this.store) throw error;
       const rows = await this.store.query(`SELECT body, fetched_at FROM remote_cache WHERE key = ${sqlLiteral(key)} AND backend = ${sqlLiteral(this.http.origin)}`);
@@ -139,6 +176,8 @@ class Remote {
       if (!row) throw error;
       return { ...JSON.parse(row.body), offline: true, stale: true, cached_at: row.fetched_at };
     }
+    const cacheError = await this.cacheWrite('remote_cache', [{ key, backend: this.http.origin, workspace_id: workspace, path, fetched_at: new Date().toISOString(), body: JSON.stringify(payload) }], { workspace, backend: this.http.origin });
+    return cacheError && payload && typeof payload === 'object' && !Array.isArray(payload) ? { ...payload, cache: cacheError } : payload;
   }
 
   async readAll(path, query, key, options) {
@@ -192,10 +231,22 @@ const OPERATIONS = {
     summary: 'Workspaces accessible to this identity',
     async run(r) {
       const result = await r.read(`${PG}/workspaces`, {});
-      if (r.store && Array.isArray(result?.workspaces) && !result.offline) {
-        await r.store.upsert('workspaces', result.workspaces.map((w) => ({ ...w, id: w.id ?? w.workspace_id })), { workspace: null, backend: r.http.origin });
+      if (!Array.isArray(result?.workspaces) || result.offline) return result;
+      // Tower carries the workspace id in the summary's identity block (identity.workspace_id).
+      const rows = [];
+      const skipped = [];
+      for (const w of result.workspaces) {
+        const id = workspaceIdOf(w);
+        if (id) rows.push({ ...w, id, workspace_id: id });
+        else skipped.push(w?.label ?? null);
       }
-      return result;
+      const cacheError = rows.length ? await r.cacheWrite('workspaces', rows, { workspace: null, backend: r.http.origin }) : null;
+      return {
+        ...result,
+        workspaces: result.workspaces.map((w) => ({ ...w, id: workspaceIdOf(w) })),
+        ...(cacheError ? { cache: cacheError } : {}),
+        ...(skipped.length ? { cache_skipped: { count: skipped.length, reason: 'workspace summary has no identity.workspace_id' } } : {}),
+      };
     },
   },
   'me': { summary: 'Current actor and permissions in the workspace', run: (r, f) => r.read(`${r.ws(f)}/me`, {}, { workspace: r.workspace(f) }) },
@@ -260,26 +311,37 @@ const OPERATIONS = {
     },
   },
   'tasks update': {
-    summary: 'Update task fields with --row-version',
+    summary: 'Update task fields from the --row-version you read (stale versions are refused before writing)',
     mutation: true,
-    run(r, f, [id]) {
-      const body = { row_version: positiveInt(f, 'row_version', { required: true }) };
+    async run(r, f, [id]) {
+      const taskId = requireId(id, 'task');
+      const rowVersion = positiveInt(f, 'row_version', { required: true });
+      const body = { row_version: rowVersion };
       for (const field of ['title', 'description', 'priority']) if (text(f, field) !== undefined) body[field] = text(f, field);
       const metadata = json(f, 'metadata', 'object');
       if (metadata) body.metadata = metadata;
       const mentions = mentionsFlag(f);
       if (mentions) body.mentions = mentions;
       if (Object.keys(body).length === 1) throw remoteError('invalid_argument', 'nothing to update');
-      return r.write('PATCH', `${r.ws(f)}/tasks/${requireId(id, 'task')}`, body);
+      // NStack enforces row_version on task PATCH only for relationship metadata and assignee
+      // changes; title/description/priority are last-writer-wins there.
+      await refuseStaleTask(r, f, taskId, rowVersion);
+      const nstackEnforced = Boolean(metadata && NSTACK_VERSIONED_TASK_METADATA.some((k) => Object.hasOwn(metadata, k)));
+      const result = await r.write('PATCH', `${r.ws(f)}/tasks/${taskId}`, body);
+      return { ...result, row_version_check: nstackEnforced ? 'nstack' : 'client_precheck' };
     },
   },
   'tasks state': {
-    summary: 'Change task state (--state, optional --row-version)',
+    summary: 'Change task state (--state; optional --row-version refuses a stale version before writing)',
     mutation: true,
-    run(r, f, [id]) {
+    async run(r, f, [id]) {
+      const taskId = requireId(id, 'task');
       const state = text(f, 'state', { required: true });
       const rowVersion = positiveInt(f, 'row_version');
-      return r.write('POST', `${r.ws(f)}/tasks/${requireId(id, 'task')}/state`, { state, ...(rowVersion ? { row_version: rowVersion } : {}) });
+      // NStack's state route does not compare row_version for ordinary callers (last writer wins).
+      if (rowVersion) await refuseStaleTask(r, f, taskId, rowVersion);
+      const result = await r.write('POST', `${r.ws(f)}/tasks/${taskId}/state`, { state, ...(rowVersion ? { row_version: rowVersion } : {}) });
+      return rowVersion ? { ...result, row_version_check: 'client_precheck' } : result;
     },
   },
   'tasks comment': {
@@ -407,12 +469,16 @@ const OPERATIONS = {
   },
   'approvals list': { summary: 'Approvals visible in the workspace', run: (r, f) => r.read(`${r.ws(f)}/approvals`, { limit: 200 }, { workspace: r.workspace(f) }) },
   'search': {
-    summary: 'Search NStack (--q); falls back to the local store offline',
+    summary: 'Search NStack (--q, optional --scope with --mode subtree|outside_subtree, --limit 1-5); local store offline',
     async run(r, f, positionals) {
       const q = text(f, 'q') ?? positionals.join(' ');
-      if (!q.trim()) throw remoteError('invalid_argument', 'search text is required');
+      if (q.trim().length < 2) throw remoteError('invalid_argument', 'search text needs at least two characters', { field: 'q' });
+      // Tower's search contract: q, scope_id, mode (workspace|subtree|outside_subtree), limit 1-5 (default 5).
+      const limit = positiveInt(f, 'limit');
+      if (limit !== undefined && limit > SEARCH_MAX_LIMIT) throw remoteError('invalid_argument', `--limit must be 1-${SEARCH_MAX_LIMIT} (NStack search limit)`, { field: 'limit' });
+      const scope = text(f, 'scope');
       try {
-        return await r.http.request('GET', `${r.ws(f)}/search`, { query: { q, scope_id: text(f, 'scope'), channel_id: text(f, 'channel'), resource_type: text(f, 'type'), limit: 50 } });
+        return await r.http.request('GET', `${r.ws(f)}/search`, { query: { q, scope_id: scope ? requireId(scope, 'scope') : undefined, mode: text(f, 'mode'), limit } });
       } catch (error) {
         if (!error.offline || !r.store) throw error;
         return { results: await r.store.search(q), offline: true, stale: true, source: 'local' };
@@ -489,6 +555,11 @@ export async function remote(args, ctx) {
     if (!found) throw remoteError('unknown_command', `unsupported command: ${positionals.join(' ') || '(none)'}`);
     const r = new Remote(ctx);
     const result = await OPERATIONS[found.name].run(r, flags, found.rest);
+    if (found.name === 'sync' && result?.status !== 'current') {
+      // A sync that did not reach `current` failed; downloaded rows are kept, but it is not ok.
+      const code = result?.code ?? result?.status ?? 'sync_failed';
+      return { ok: false, command: found.name, ...result, error: { code, message: result?.message ?? `sync ended with status ${result?.status}`, sync_status: result?.status, ...(result?.hint ? { hint: result.hint } : {}) } };
+    }
     return { ok: true, command: found.name, ...(result && typeof result === 'object' && !Array.isArray(result) ? result : { result }) };
   } catch (error) {
     return {
@@ -500,6 +571,8 @@ export async function remote(args, ctx) {
         ...(error.field ? { field: error.field } : {}),
         ...(error.errors ? { errors: error.errors } : {}),
         ...(error.reset ? { reset: error.reset } : {}),
+        ...(error.conflict ? { conflict: true } : {}),
+        ...(error.details ? { details: error.details } : {}),
         ...(error.offline ? { offline: true, hint: 'Mutations require connectivity to NStack.' } : {}),
       },
     };

@@ -48,8 +48,8 @@ export const EXIT = Object.freeze({ ok: 0, error: 1, usage: 2, unavailable: 69, 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const UNAVAILABLE = new Set(['bridge_absent', 'bridge_misconfigured', 'bridge_unavailable', 'bridge_protocol', 'unauthenticated',
-  'session_expired', 'signer_unavailable', 'device_unavailable', 'signer_invalid', 'core_unavailable']);
-const DENIED = new Set(['no_workspace_binding', 'origin_denied', 'workspace_denied', 'operation_denied']);
+  'session_expired', 'signer_unavailable', 'device_unavailable', 'signer_invalid', 'core_unavailable', 'host_bridge_only']);
+const DENIED = new Set(['no_workspace_binding', 'origin_denied', 'workspace_denied', 'operation_denied', 'scope_violation']);
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 const MESSAGE_TAG_ORDER = ['protocol', 'body_sha256', 'workspace_id', 'channel_id', 'thread_id', 'message_id', 'revision', 'mentions_sha256'];
 
@@ -369,7 +369,61 @@ export function describeSession(session) {
 }
 
 const HOST_USAGE = 'Usage: ambulando host [status|hello|context] [--json]\n'
-  + 'Inside a job launched by the Ambulando Mac helper, every other command runs as the job\'s agent, signed by the helper.';
+  + 'Inside a job launched by the Ambulando Mac helper, every other command runs as the job\'s agent, signed by the helper.\n'
+  + '`query`, `schema` and `search <text>` read the agent\'s local store, limited to the job\'s backend and workspace.';
+
+export const LOCAL_READS = Object.freeze(['query', 'schema', 'search']);
+
+/** True for the local store reads served inside a host job; `search --q` stays an NStack search. */
+export function isLocalRead(argv) {
+  return LOCAL_READS.includes(argv[0]) && !(argv[0] === 'search' && argv.some(a => a === '--q' || a.startsWith('--q=')));
+}
+
+function parseLocalRead(argv) {
+  const words = [];
+  const flags = {};
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json') continue;
+    const eq = /^--(workspace|backend|limit)=(.*)$/s.exec(arg);
+    if (eq) { flags[eq[1]] = eq[2]; continue; }
+    if (['--workspace', '--backend', '--limit'].includes(arg)) {
+      if (i + 1 >= argv.length) throw hostError('usage', `${arg} needs a value`);
+      flags[arg.slice(2)] = argv[++i];
+      continue;
+    }
+    if (arg.startsWith('--')) throw hostError('usage', `${argv[0]} does not accept ${arg.split('=')[0]} inside a host job`);
+    words.push(arg);
+  }
+  return { text: words.join(' '), flags };
+}
+
+/**
+ * Read-only local SQL, schema and search over the authenticated agent's store, limited to the
+ * backend and workspace the helper bound to this job. No signing and no NStack request happen here.
+ */
+export async function hostLocalRead(argv, session, store) {
+  const { context } = session.hello;
+  if (!context.origin || !context.workspace_id) {
+    throw hostError('no_workspace_binding', 'this host job has no workspace binding, so local state cannot be read');
+  }
+  const { text, flags } = parseLocalRead(argv);
+  if (flags.backend !== undefined && flags.backend.replace(/\/+$/, '') !== context.origin) {
+    throw hostError('origin_denied', 'local reads are limited to the host session backend');
+  }
+  if (flags.workspace !== undefined && flags.workspace !== context.workspace_id) {
+    throw hostError('workspace_denied', 'local reads are limited to the host session workspace');
+  }
+  if (!store) throw hostError('core_unavailable', 'the local store is not available to this host job');
+  const scope = { backend: context.origin, workspace: context.workspace_id };
+  const scoped = { source: 'local', scope: { backend: scope.backend, workspace_id: scope.workspace } };
+  const command = argv[0];
+  if (command === 'schema') return { ok: true, ...scoped, ...(await store.schema(text || undefined)) };
+  if (!text.trim()) throw hostError('usage', command === 'query' ? 'query "<sql>"' : 'search <text>');
+  if (command === 'query') return { ok: true, ...scoped, ...(await store.query(text, { scope })) };
+  const limit = flags.limit === undefined ? undefined : Number(flags.limit);
+  return { ok: true, ...scoped, query: text, results: await store.search(text, { ...scope, ...(limit ? { limit } : {}) }) };
+}
 
 async function defaultRemote() {
   try {
@@ -415,10 +469,16 @@ export async function runHost(args, io = {}) {
       out(JSON.stringify(sub === 'context' ? { ok: true, context: described.context } : described, null, 2));
       return EXIT.ok;
     }
-    const remote = io.remote ?? await defaultRemote();
+    const local = isLocalRead(argv);
+    if (local && argv.some(a => a === '--as' || a.startsWith('--as='))) {
+      return fail(hostError('host_bridge_only', '--as is refused inside a Mac host bridge job: local state is read only as the job\'s agent.'));
+    }
+    const remote = local ? null : io.remote ?? await defaultRemote();
+    // The store is opened only after `hello` authenticated the job, and only for the helper-confirmed agent.
     const store = io.store ?? (io.openStore ? await io.openStore({ npub: session.config.agentNpub }) : null);
     try {
-      const result = await remote(argv, remoteContext(session, { store, fetch: io.fetch }));
+      const result = local ? await hostLocalRead(argv, session, store)
+        : await remote(argv, remoteContext(session, { store, fetch: io.fetch }));
       out(JSON.stringify(result, null, 2));
       return result && typeof result === 'object' && result.ok === false ? exitCodeFor(result.error?.code ?? result.code) : EXIT.ok;
     } finally {

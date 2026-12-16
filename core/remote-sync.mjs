@@ -4,8 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { remoteError } from './remote-nostr.mjs';
 import { requireId } from './remote-http.mjs';
 
-/** Record-sync family → local store kind. Rows are canonical NStack records, never patches. */
+/**
+ * Record-sync family → local store kind. Rows are canonical NStack records, never patches.
+ * Mirrors Tower's `recordFamilies` (src/services/flightdeck-record-families.ts); a family
+ * Tower serves that is missing here is reported as `unmapped` by sync, never dropped silently.
+ */
 export const FAMILY_KINDS = Object.freeze({
+  scope_order: 'scope_orders',
   scope: 'scopes',
   channel: 'channels',
   thread: 'threads',
@@ -23,6 +28,11 @@ export const FAMILY_KINDS = Object.freeze({
   resource_view_state: 'resource_view_states',
   autopilot_connection: 'autopilot_connections',
   workspace_agent: 'workspace_agents',
+  feed_subscription: 'feed_subscriptions',
+  feed_item_state: 'feed_item_states',
+  context_component: 'context_components',
+  context_reference: 'context_references',
+  personal_pin: 'thread_pins',
 });
 
 const SYNC_PATH = (ws) => `/api/v4/flightdeck-pg/workspaces/${ws}/record-sync`;
@@ -58,12 +68,26 @@ async function writeSyncState(store, state, scope) {
   await store.upsert('sync_state', [{ ...state, pending_ack: state.pending_ack ? JSON.stringify(state.pending_ack) : null }], scope);
 }
 
+/**
+ * Tower's actor sidecar is keyed by `actor_id` ({actor_id, npub, display_name, kind}); the store keys
+ * every record by `id`. Rows without a usable actor id are rejected rather than stored under a guess.
+ */
+export function actorRow(actor, syncedAt) {
+  const id = actor?.actor_id ?? actor?.id;
+  if (typeof id !== 'string' || !id) throw remoteError('invalid_response', 'record-sync actor has no actor_id');
+  return { ...actor, id, synced_at: syncedAt };
+}
+
 /** Store one page: canonical changes grouped by kind, actor sidecar, then the cursor (last, so a crash replays). */
-async function materialise(store, page, scope, syncedAt) {
+async function materialise(store, page, scope, syncedAt, unmapped) {
   const byKind = new Map();
   for (const change of page.changes ?? []) {
     const kind = FAMILY_KINDS[change.family];
-    if (!kind) continue; // Unadvertised family: ignore rather than guess a table.
+    if (!kind) {
+      // A family this CLI does not know yet: keep a count so the caller sees it, never guess a table.
+      unmapped[change.family] = (unmapped[change.family] ?? 0) + 1;
+      continue;
+    }
     const list = byKind.get(kind) ?? [];
     list.push({
       id: String(change.id),
@@ -79,7 +103,7 @@ async function materialise(store, page, scope, syncedAt) {
   }
   for (const [kind, rows] of byKind) await store.upsert(kind, rows, scope);
   if (Array.isArray(page.actors) && page.actors.length) {
-    await store.upsert('actors', page.actors.map((a) => ({ ...a, synced_at: syncedAt })), scope);
+    await store.upsert('actors', page.actors.map((a) => actorRow(a, syncedAt)), scope);
   }
   return [...byKind].reduce((n, [, rows]) => n + rows.length, 0);
 }
@@ -125,7 +149,8 @@ export async function syncWorkspace({ http, store, workspace, maxPages = 50, lim
     await writeSyncState(store, state, scope);
   }
 
-  const summary = { workspace: ws, client_id: state.client_id, pages: 0, changes: 0, acked: 0, status: 'syncing' };
+  const unmapped = {};
+  const summary = { workspace: ws, client_id: state.client_id, pages: 0, changes: 0, acked: 0, status: 'syncing', unmapped_families: unmapped };
   try {
     if (state.pending_ack) {
       state = await acknowledge(http, path, state, state.pending_ack);
@@ -137,7 +162,7 @@ export async function syncWorkspace({ http, store, workspace, maxPages = 50, lim
       const response = await http.request('GET', path, { query: { protocol_version: 2, client_id: state.client_id, cursor, limit } });
       if (response.client_id && response.client_id !== state.client_id) throw remoteError('client_mismatch', 'record-sync page belongs to another client');
       const syncedAt = now();
-      summary.changes += await materialise(store, response, scope, syncedAt);
+      summary.changes += await materialise(store, response, scope, syncedAt, unmapped);
       summary.pages++;
       const pendingAck = { cursor: response.next_cursor, expected_revision: String(response.checkpoint_revision) };
       state = {

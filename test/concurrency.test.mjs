@@ -226,7 +226,7 @@ test('5. the shared service does not inherit the starting session\'s environment
 
 test('device key signs only enrolment proofs and attestation NIP-98', () => {
   const now = Math.floor(Date.now() / 1000);
-  const ws = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
+  const ws = '20000000-0000-4000-8000-0000000000a1';
   const agent = 'npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
   const attest = `https://nstack.example/api/v4/flightdeck-pg/workspaces/${ws}/agent-devices/attest?agent_npub=${agent}`;
   const nip98 = (u, method = 'GET', extra = {}) => ({ kind: 27235, created_at: now, content: '', tags: [['u', u], ['method', method]], ...extra });

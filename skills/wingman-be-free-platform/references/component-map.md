@@ -4,7 +4,7 @@ Read this reference when locating code or deciding where a feature and its state
 
 ## Tower
 
-Typical repo: `~/code/wm/tower` or `~/code/wingmanbefree/wingman-tower`.
+Typical checkout: `tower/` (older: `wingman-tower/`), or `$TOWER_REPO`.
 
 Owns workspaces, membership, group UUIDs and epochs, NIP-98 verification, typed Flight Deck PG APIs, storage metadata, allowlisted Nostr OIDC authentication for Forgejo, OpenAPI, migrations, and graph routes.
 
@@ -23,7 +23,7 @@ Use Tower Postgres for shared platform records. Do not give ordinary agents raw 
 
 ## Flight Deck
 
-Typical repo: `~/code/wm/flightdeck` or `~/code/wingmanbefree/wm-fd-2`.
+Typical checkout: `flightdeck/` (older: `wm-fd-2/`), or `$FLIGHTDECK_REPO`.
 
 Owns the browser materialized view and human workflows. Current shared state should use Tower's typed PG routes and local Dexie materialization. Resolve scope/channel/thread context explicitly; do not use stale UI selection as an implicit write target.
 
@@ -31,14 +31,14 @@ Start with repository instructions plus `src/api.js`, PG hydrators/adapters, tra
 
 ## Autopilot
 
-Typical repo: `~/code/wm/autopilot` or `~/code/wingmanbefree/autopilot`.
+Typical checkout: `autopilot/`, or `$AUTOPILOT_REPO`.
 
 Owns sessions, Agent Direct, dispatch, pipelines, triggers, app registry, WApp lifecycle, and capability brokerage. Prefer its CLI and APIs over editing runtime JSON or SQLite directly.
 
 The packaged `ambulando-cli` bundles this checkout's `flightdeck`, `dispatch`, `session queue` and `forgejo issues` operations without the `flightdeck` prefix; `cli/provenance.json` in that package records the source commit. Checkout entrypoints:
 
 ```bash
-cd "${AUTOPILOT_REPO:-$HOME/code/wm/autopilot}"
+cd "${AUTOPILOT_REPO:?set AUTOPILOT_REPO to the Autopilot checkout}"
 bun clis/wingman.ts flightdeck ...
 bun clis/wingman.ts dispatch ...
 bun clis/wingman.ts ...
@@ -66,15 +66,15 @@ Do not add another data store until these boundaries have been evaluated.
 Always prefer the repository's own instructions. Common checks are:
 
 ```bash
-cd "${TOWER_REPO:-$HOME/code/wm/tower}"
+cd "${TOWER_REPO:?set TOWER_REPO to the Tower checkout}"
 docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 curl http://127.0.0.1:3100/health
 
-cd "${FLIGHTDECK_REPO:-$HOME/code/wm/flightdeck}"
+cd "${FLIGHTDECK_REPO:?set FLIGHTDECK_REPO to the Flight Deck checkout}"
 bun test
 bun run build
 
-cd "${AUTOPILOT_REPO:-$HOME/code/wm/autopilot}"
+cd "${AUTOPILOT_REPO:?set AUTOPILOT_REPO to the Autopilot checkout}"
 bun test
 ```
 

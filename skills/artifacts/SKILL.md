@@ -32,7 +32,7 @@ For legacy System Flow validate `flow.json` with `artifact-wapp/src/flow-schema.
 Publish under:
 
 ```text
-~/code/wingmanbefree/artifact-wapp/artifacts/<project>/<artifact>/<version>/
+<artifact-wapp checkout>/artifacts/<project>/<artifact>/<version>/
 ```
 
 Put an `index.html` in the version directory where possible. Supporting CSS, JavaScript, images, and scene data may live beside it. The managed app serves:

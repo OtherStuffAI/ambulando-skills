@@ -55,7 +55,12 @@ work everywhere. Everything else is served by the first matching mode:
 
 1. **Mac host bridge** (`AMBULANDO_HOST_BRIDGE` set): the Ambulando helper signs
    as the job's agent and the job shares that agent's local store. Nothing falls
-   back to an enrolled key; `--as` is refused.
+   back to an enrolled key; `--as` is refused. `query`, `schema` and
+   `search <text>` read that store without signing, limited to the job's bound
+   backend and workspace: other partitions are invisible, `main.`-qualified
+   names are refused (`scope_violation`), a different `--workspace` or
+   `--backend` is refused, and a job with no workspace binding gets
+   `no_workspace_binding`. Other local identity commands stay disabled.
 2. **Managed Autopilot session** (`WINGMAN_CAPABILITY` set): `context`, `status`,
    `whoami` and record commands use the dispatch routing and the session's
    broker through the bundled client. `pipelines`, `sessions`, `apps` and
@@ -71,6 +76,55 @@ work everywhere. Everything else is served by the first matching mode:
 service or contacting NStack. `devices challenge|prove|register|transfer|revoke|list|attest|self`
 registers this machine's device identity for an agent with NStack; owner actions
 need an identity with `workspace.manage`.
+
+Standalone usage notes:
+
+- Persist the NStack origin and default workspace once:
+  `ambulando-cli identities configure --backend <origin> --workspace <workspace-id>`.
+  `init --backend … --workspace …` does the same at enrolment. `--backend` on a
+  single command still overrides it.
+- `workspaces list` reads every workspace the identity belongs to. Each entry
+  gains an `id` from Tower's `identity.workspace_id`. If the local cache cannot
+  be written, the NStack result is still returned with a `cache` error field.
+- `sync` stores every record-sync family Tower serves, plus the actor sidecar.
+  It is `ok: true` only when the sync reaches `status: "current"`. A failed sync
+  returns `ok: false` with NStack's error code, keeps downloaded rows, and exits
+  non-zero. A family this CLI does not know yet is counted in `unmapped_families`
+  rather than dropped silently.
+- The device commands chain without extracting fields. `devices prove` accepts
+  the whole output of `devices challenge`, and `devices register` or
+  `devices transfer` accept the whole output of `devices prove`. Pass inline
+  JSON, `@path` or `@-` for stdin:
+
+  ```sh
+  ambulando-cli devices challenge > challenge.json        # owner
+  ambulando-cli devices prove --challenge @challenge.json --device-name 'Build Mac' > bundle.json  # agent
+  ambulando-cli devices register --bundle @bundle.json    # owner
+  ```
+
+- `tasks update <task-id> --row-version <n>` and `tasks state <task-id> --state <state> --row-version <n>`
+  refuse to write if NStack already has a different version
+  (`stale_row_version`, 409). NStack enforces `row_version` only for assignee
+  and relationship metadata (`assigned_to_npub`, `parent_task_id`,
+  `predecessor_task_ids`). State, title, description and priority are
+  last-writer-wins on NStack, so this client check narrows the race window but
+  does not close it. The result reports which check applied in
+  `row_version_check` (`nstack` or `client_precheck`).
+- Errors print `{ok: false, error: {code, message, status, conflict, details}}`
+  and keep NStack's own code and text. For a 409, `details` carries the
+  conflict data, such as a document's `current_head` and `recovery` version.
+  Exit codes: 2 for usage or missing context, 77 for a refusal (401, 403 or
+  `denied`), 69 when NStack or a required component is unavailable, and 1 for
+  any other failure, including conflicts.
+- `search <text>` searches the local store. `search --q <text>` searches
+  NStack and falls back to the local store when offline. NStack search takes
+  `--scope <scope-id>`, `--mode workspace|subtree|outside_subtree` and
+  `--limit` from 1 to 5.
+- Signing is either the vault key enrolled on this device or, for jobs Ambulando
+  launches, the scoped Mac host bridge. The bridge signs only NIP-98 requests
+  and chat message signatures. The former generic host signer
+  (`AMBULANDO_HOST_SIGNER`) is retired, and the CLI refuses to run while it is
+  set.
 
 Compatibility limits:
 

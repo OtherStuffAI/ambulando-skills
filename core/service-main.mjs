@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Background entrypoint for the per-user Ambulando local service.
+import './quiet-warnings.mjs';
 import { ambulandoHome } from './service-paths.mjs';
 import { startService } from './service.mjs';
 

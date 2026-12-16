@@ -234,10 +234,10 @@ export async function startService({ home, env = process.env, idleMs, log = () =
     return normalized;
   };
 
-  // Host-signed identities (native vault) may use the local store without a key here.
+  // Only identities with a vault key enrolled on this device own a store here.
   const storeIdentity = npub => {
     const normalized = normalizePublicKey(npub).npub;
-    if (hasAgent(home, normalized) || readConfig(home).identities?.[normalized]?.signer === 'host') return normalized;
+    if (hasAgent(home, normalized)) return normalized;
     throw Object.assign(new Error(`identity ${normalized} is not registered on this device`), { code: 'not_enrolled' });
   };
 

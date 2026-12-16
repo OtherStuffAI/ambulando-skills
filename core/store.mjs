@@ -70,7 +70,8 @@ const body = col('body', 'Text.', ['body', 'text', 'content']);
 // (FAMILY_KINDS) plus workspaces and actors. Extracted columns are best-effort
 // conveniences; `data` always carries the full canonical row.
 export const KIND_VIEWS = Object.freeze({
-  workspaces: { description: 'Accessible workspaces.', columns: [col('name', 'Workspace name.', ['name', 'title']), col('slug', 'Workspace slug.'), created] },
+  workspaces: { description: 'Accessible workspaces.', columns: [col('name', 'Workspace name.', ['label', 'name', 'title']), col('slug', 'Workspace slug.'), created] },
+  scope_orders: { description: 'Personal scope ordering for this identity.', columns: [col('actor_id', 'Owning actor id.')] },
   scopes: { description: 'Accessible scopes.', columns: [col('parent_id', 'Parent scope id.'), col('name', 'Scope name.', ['name', 'title']), col('description', 'Scope description.'), created] },
   channels: { description: 'Accessible channels.', columns: [col('name', 'Channel name.', ['name', 'title']), col('channel_type', 'Channel type.', ['channel_type', 'type', 'kind']), created] },
   threads: { description: 'Conversation threads.', columns: [title, col('root_message_id', 'Root message id.'), col('last_message_at', 'Latest message time.'), created] },
@@ -88,6 +89,11 @@ export const KIND_VIEWS = Object.freeze({
   resource_view_states: { description: 'Read/view state per resource.', columns: [col('resource_type', 'Resource type.'), col('resource_id', 'Resource id.')] },
   autopilot_connections: { description: 'Autopilot connections visible to this identity.', columns: [col('name', 'Connection name.', ['name', 'label', 'title'])] },
   workspace_agents: { description: 'Agents in the workspace.', columns: [col('npub', 'Agent npub.', ['npub', 'agent_npub']), col('name', 'Agent name.', ['name', 'display_name']), col('device_npub', 'Device the agent is registered to.'), col('owner_npub', 'Owning human npub.'), col('status', 'Agent status.')] },
+  feed_subscriptions: { description: 'Feed subscriptions of this reader.', columns: [title, col('source', 'Feed source.'), col('status', 'Subscription status.'), created] },
+  feed_item_states: { description: 'Per-reader feed item state.', columns: [col('item_id', 'Feed item id.'), col('read', 'Read flag.'), created] },
+  context_components: { description: 'Context tree components per scope.', columns: [title, col('parent_id', 'Parent component id.'), col('sort_order', 'Sort order.', ['sort_order'], 'INTEGER'), created] },
+  context_references: { description: 'Typed references attached to context tree components.', columns: [col('component_id', 'Component id.'), col('target_type', 'Target type (doc, file, task, artifact).'), col('target', 'Target descriptor (JSON).'), col('sort_order', 'Sort order.', ['sort_order'], 'INTEGER'), created] },
+  thread_pins: { description: 'Personal thread pins (record-sync family personal_pin).', columns: [col('thread_id', 'Pinned thread id.'), col('pinned_at', 'Pin time.')] },
   actors: { description: 'People and agents referenced by synced records.', columns: [col('npub', 'Actor npub.'), col('display_name', 'Display name.', ['display_name', 'name']), col('actor_type', 'human/agent.', ['actor_type', 'type', 'kind'])] },
   remote_cache: {
     description: 'Cached NStack responses kept for offline reads (id is the cache key).',
@@ -323,8 +329,19 @@ function ftsQuery(text) {
 
 // Read-only agent SQL connection: read-only open, query_only, defensive mode and,
 // where available, an authorizer limited to SELECT over the documented views.
-function openReadOnlyConnection(dbPath, timeout, heapLimitBytes = 0) {
+// With `scope` ({ backend, workspace }), every documented view is shadowed by a
+// TEMP view of the same name holding only that partition. Unqualified names
+// resolve to TEMP first, and assertScopedSql refuses `main.` qualifiers, so the
+// query cannot reach another backend or workspace.
+function openReadOnlyConnection(dbPath, timeout, heapLimitBytes = 0, scope = null) {
   const r = new DatabaseSync(dbPath, { readOnly: true });
+  if (scope) {
+    // Created before query_only and the authorizer; the TEMP schema is per-connection memory, main stays read-only.
+    const where = `backend = ${sqlString(scope.backend)} AND workspace_id = ${sqlString(scope.workspace)}`;
+    for (const name of VIEW_NAMES) {
+      r.exec(`CREATE TEMP VIEW ${quoteIdent(name)} AS SELECT * FROM main.${quoteIdent(name)} WHERE ${where}`);
+    }
+  }
   r.exec(`PRAGMA busy_timeout = ${timeout}; PRAGMA query_only = ON;`);
   // Process-wide SQLite heap cap; only set in a dedicated query process.
   const heap = Math.max(0, Math.trunc(Number(heapLimitBytes) || 0));
@@ -349,8 +366,28 @@ function openReadOnlyConnection(dbPath, timeout, heapLimitBytes = 0) {
   return r;
 }
 
-function runReadOnlyQuery(conn, sql, opts, maxRows) {
+const sqlString = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+function requireScope(scope) {
+  if (!scope || typeof scope !== 'object') throw new StoreError('invalid_argument', 'scope must be { backend, workspace }');
+  return { backend: requireString(scope.backend, 'scope.backend'), workspace: requireString(scope.workspace, 'scope.workspace') };
+}
+
+// A scoped query may only name the TEMP partition views; `main.<view>` would bypass them.
+export function assertScopedSql(sql) {
   assertReadOnlySql(sql);
+  const tokens = tokenizeSql(sql);
+  for (let k = 0; k + 1 < tokens.length; k++) {
+    const t = tokens[k];
+    if (t.type === 'punct' || tokens[k + 1].type !== 'punct' || tokens[k + 1].value !== '.') continue;
+    if (t.value.trim().toLowerCase() === 'main') {
+      throw new StoreError('scope_violation', 'A workspace-scoped query cannot name the main schema; query the views unqualified');
+    }
+  }
+}
+
+function runReadOnlyQuery(conn, sql, opts, maxRows) {
+  if (opts.scope) assertScopedSql(sql); else assertReadOnlySql(sql);
   const limit = Math.max(1, Math.trunc(Number(opts.maxRows ?? maxRows)) || maxRows);
   const r = conn;
   let st;
@@ -769,9 +806,14 @@ export function openStore({
     // Read-only SQL over documented views. Returns { columns, rows, truncated }.
     // In-process and unbounded in time: shared long-lived processes (the local
     // service) run agent SQL through queryDatabase() in a killable child instead.
+    // opts.scope = { backend, workspace } limits every view to that partition,
+    // on a dedicated connection closed after the query.
     query(sql, opts = {}) {
       assertOpen();
-      return runReadOnlyQuery(openReader(), sql, opts, maxRows);
+      if (opts.scope === undefined) return runReadOnlyQuery(openReader(), sql, opts, maxRows);
+      const scope = requireScope(opts.scope);
+      const conn = openReadOnlyConnection(paths.dbPath, timeout, 0, scope);
+      try { return runReadOnlyQuery(conn, sql, { ...opts, scope }, maxRows); } finally { conn.close(); }
     },
 
     // Documented schema of every public view, or one view by name.

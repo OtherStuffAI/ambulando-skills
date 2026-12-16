@@ -5,7 +5,7 @@ description: Inspect and consume steering incorporated during a running Wingman 
 
 # Active session work
 
-Autopilot owns session prompt queues and supervised dispatch callback inboxes. They are separate stores. Use the supported CLI/API, never direct runtime database edits. `ambulando-cli session queue` and `ambulando-cli dispatch` run the bundled Autopilot client with Bun and need an authorized Autopilot connection: the calling `SESSION_ID`, the session's capability broker, and `WINGMAN_URL` or `--url` (default `http://127.0.0.1:3600`). In an Autopilot checkout (commonly `~/code/wm/autopilot`), `bun clis/wingman.ts` accepts the same arguments.
+Autopilot owns session prompt queues and supervised dispatch callback inboxes. They are separate stores. Use the supported CLI/API, never direct runtime database edits. `ambulando-cli session queue` and `ambulando-cli dispatch` run the bundled Autopilot client with Bun and need an authorized Autopilot connection: the calling `SESSION_ID`, the session's capability broker, and `WINGMAN_URL` or `--url` (default `http://127.0.0.1:3600`). In an Autopilot checkout (`$AUTOPILOT_REPO` when set), `bun clis/wingman.ts` accepts the same arguments.
 
 ## Ordinary queued prompts
 

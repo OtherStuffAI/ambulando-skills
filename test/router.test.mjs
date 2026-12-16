@@ -104,7 +104,9 @@ test('inventory is accurate per mode: no unimplemented command is advertised as 
   assert.deepEqual(by('task show').handlers, { 'host-bridge': 'host', managed: 'bundled', standalone: 'core-remote' });
   assert.equal(by('task show').coreName, 'tasks show');
   assert.deepEqual(by('workroom show').handlers, { 'host-bridge': null, managed: 'bundled', standalone: null });
-  assert.deepEqual(by('query').handlers, { 'host-bridge': null, managed: null, standalone: 'core' });
+  for (const read of ['query', 'schema', 'search']) {
+    assert.deepEqual(by(read).handlers, { 'host-bridge': 'host-local', managed: null, standalone: 'core' }, read);
+  }
   assert.ok(by('task patch').aliases.includes('tasks update'));
   for (const item of commands.filter(item => item.legacy?.startsWith('flightdeck ') && FLIGHTDECK_ALIASES[item.command] === undefined)) {
     assert.deepEqual(toLegacyArgs(item.command.split(' ')), item.legacy.split(' '), item.command);
@@ -175,11 +177,15 @@ test('Mac host bridge takes precedence over the managed broker and fails closed'
   assert.deepEqual(h.host, [['host', 'context', '--json'], ['host', 'status'], ['tasks', 'comment', 't', '--body', 'b', '--mentions', '[]']]);
   assert.equal(await main(['pipelines', 'list'], h.io), 69);
   assert.equal(JSON.parse(h.err.at(-1)).code, 'requires_managed_session');
-  assert.equal(await main(['query', 'SELECT 1'], h.io), 69);
+  assert.equal(await main(['query', 'SELECT 1'], h.io), 0, 'local reads go to the host bridge, not the runtime');
+  assert.deepEqual(h.host.at(-1), ['query', 'SELECT 1']);
+  assert.equal(await main(['query', '--as', 'npub1x', 'SELECT 1'], h.io), 69);
+  assert.equal(JSON.parse(h.err.at(-1)).code, 'host_bridge_only');
+  assert.equal(await main(['identities', 'list'], h.io), 69);
   assert.equal(JSON.parse(h.err.at(-1)).code, 'host_bridge_only');
   assert.equal(await main(['context', '--as', 'npub1x'], h.io), 69);
   assert.equal(JSON.parse(h.err.at(-1)).code, 'host_bridge_only');
-  assert.equal(h.host.length, 3);
+  assert.equal(h.host.length, 4);
   assert.deepEqual([h.legacy, h.autopilot], [[], []]);
 });
 
@@ -332,7 +338,7 @@ test('routines routing: offline validate works anywhere; managed uses broker; ho
       step_key: 'step_1',
       title: 'Step 1',
       kind: 'agent',
-      agent: fixture.agents.socrates,
+      agent: fixture.agents.reviewer,
       prompt: 'Check status.',
       depends_on: [],
       inputs: {},
@@ -391,7 +397,7 @@ test('joins: topics reach the bundled client only when managed; devices actions 
 test('joins: host-bridge jobs open the agent store under AMBULANDO_HOME', async () => {
   const home = await mkdtemp(join(tmpdir(), 'amb-router-host-'));
   try {
-    const npub = 'npub1rnp4tf7slx2ru8j0wxztnvxp8287mhwv73fuqvpg9ghqk0xux94slrqrax';
+    const npub = 'npub15kj6tfd95kj6tfd95kj6tfd95kj6tfd95kj6tfd95kj6tfd95kjs9mhh8g';
     const io = await hostBridgeIo({ env: { AMBULANDO_HOME: home } });
     const store = await io.openStore({ npub });
     assert.ok(store.paths.dbPath.startsWith(join(home, 'identities', npub)));

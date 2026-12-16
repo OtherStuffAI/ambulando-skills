@@ -16,7 +16,7 @@ Validate and preview locally (no network or approval required):
 ```sh
 ambulando-cli routines validate --file <draft.json> --channel <channel-id> --json
 ambulando-cli routines preview --file <draft.json> --channel <channel-id> \
-  --sample-replies-json '{"socrates":"3 PRs merged"}' --json
+  --sample-replies-json '{"reviewer":"3 PRs merged"}' --json
 ```
 
 `validate` also accepts the complete edition `payload` printed by `routines show`. It keeps that payload's `routine_id` and `version_id` and reports the same `definition_sha256` as the Mac and Android builders. Use this to check parity. `create` refuses such a payload rather than duplicating the Routine; change an existing Routine with `edit`.
@@ -31,7 +31,7 @@ ambulando-cli routines create \
   --device <enrolled-device-id> \
   --agent <agent-npub> \
   --prompt 'Review activity across repositories since yesterday and summarise changes.' \
-  --time 06:00 --timezone Australia/Perth --json
+  --time 06:00 --timezone UTC --json
 ```
 
 Create a multi-step sequential, parallel fan-out, or multi-upstream join Routine from a JSON draft (pass `--draft` to omit `routine_editions`, or omit `--draft` to propose immediately for review):
@@ -58,7 +58,7 @@ Each step specifies its own `agent` npub (`config_json.agent`), explicit `depend
 
 - **Sequential**: step 2 lists `depends_on: ["step_1"]` and `inputs: { review: "step_1.result" }`.
 - **Parallel fan-out**: multiple steps list the same upstream step in `depends_on` and consume `<upstream>.result` with their own prompts and `agent` npubs.
-- **Join**: a downstream step lists multiple upstream keys in `depends_on` (e.g. `["rick", "brick"]`) and binds each reply in `inputs` (`{ briefing: "rick.result", risks: "brick.result" }`).
+- **Join**: a downstream step lists multiple upstream keys in `depends_on` (e.g. `["briefer", "risk_check"]`) and binds each reply in `inputs` (`{ briefing: "briefer.result", risks: "risk_check.result" }`).
 
 ## Handoff format
 

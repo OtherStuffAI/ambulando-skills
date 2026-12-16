@@ -13,6 +13,17 @@
 - Route by mode precedence: Mac host bridge, managed Autopilot session, standalone identity. Host-bridge jobs share the agent's local store.
 - Add `devices challenge|prove|register|transfer|revoke|list|attest|self` for agent-device registration with NStack.
 - Report per-identity sync freshness in `status`; a checkpoint registered before any successful sync now reads as `never_synced`, not fresh.
+- Fix interoperability with a real Tower: `workspaces list` reads the workspace id from `identity.workspace_id` and never loses a successful read to a cache-write failure. `sync` stores the actor sidecar (keyed by `actor_id`) and all 23 record-sync families Tower serves, reports unknown families as `unmapped_families`, and returns `ok: false` with a non-zero exit when it does not reach `current`.
+- Keep Tower's error text and 409 conflict detail (`message`, `conflict`, `details`) and map exit codes consistently (2 usage, 77 refusal, 69 unavailable).
+- `devices prove` and `devices register|transfer` accept the full output of `devices challenge` and `devices prove`, and `@-` for stdin.
+- `tasks update` and `tasks state` refuse a stale `--row-version` before writing and report whether NStack or only the client checked it. NStack does not version-check state, title, description or priority.
+- `search --q` follows Tower's search contract (`q`, `--scope`, `--mode`, `--limit` 1-5). It previously sent `limit=50`, which Tower rejects. `devices prove` names a missing `--device-name`.
+- `search --q` searches NStack. Local `search` returns `{ok, source, results}`.
+- Add `identities configure --backend --workspace --label`.
+- Serve `query`, `schema` and local `search` inside Mac host bridge jobs from the helper-authenticated agent's store, limited to the job's bound backend and workspace. Other workspaces, backends and identities, `main.` schema escapes and writes are refused; no signing is involved.
+- Retire the generic host signer (`AMBULANDO_HOST_SIGNER`, `init --host`). The CLI now fails closed while that variable is set. Ambulando-launched jobs use only the scoped host bridge.
+- Suppress the `node:sqlite` ExperimentalWarning on Node 22/24.
+- Make the packaged skills and test fixtures operator-neutral: handoff guidance addresses the requesting person, Routine examples use role-named steps, examples use UTC schedules, platform skills locate checkouts through `AUTOPILOT_REPO`, `TOWER_REPO` and `FLIGHTDECK_REPO` instead of machine-specific paths, test fixtures use visibly synthetic npubs and UUIDs, and a generic public-source test rejects non-synthetic identities, non-example hosts and addresses, home paths, location time zones and dated preferences. Release audits can add an external private denylist through `AMBULANDO_PRIVACY_DENYLIST`.
 - Rebuild the bundled client from Autopilot 734423a, adding `topics` and cross-workspace Flight Deck transport. The build now uses the commit's frozen lockfile, requires the commit to be on the public remote and refuses bundles with build-machine paths or keys.
 
 ## 0.2.2

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { remote } from '../core/remote.mjs';
 import { makeSigner, makeStore, startFakeNStack } from './remote-fixture.mjs';
 
-const WS = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
+const WS = '20000000-0000-4000-8000-0000000000a1';
 const P = `/api/v4/flightdeck-pg/workspaces/${WS}/record-sync`;
-const CH = '0617d526-88dc-4dc2-9876-08349ab60eca';
+const CH = '10000000-0000-4000-8000-0000000000c1';
 
 const change = (family, id, version, row, operation = 'upsert') => ({ family, id, operation, version: String(version), workspace_id: WS, scope_id: null, channel_id: CH, row: operation === 'delete' ? null : row });
 
@@ -49,7 +49,7 @@ function recordSyncRoutes(pages, { conflictOnce = false, failRegistration = null
 }
 
 const pages = {
-  p0: { mode: 'snapshot', changes: [change('task', 't1', 10, { id: 't1', title: 'A', row_version: 1 }), change('message', 'm1', 10, { id: 'm1', body: 'hello' })], actors: [{ actor_id: 'a1', npub: 'npub1x', display_name: 'Ada', kind: 'human' }], next_cursor: 'p1', has_more: true, snapshot_complete: false },
+  p0: { mode: 'snapshot', changes: [change('task', 't1', 10, { id: 't1', title: 'A', row_version: 1 }), change('message', 'm1', 10, { id: 'm1', body: 'hello' })], actors: [{ actor_id: 'a1', npub: 'npub1x', display_name: 'Test agent', kind: 'human' }], next_cursor: 'p1', has_more: true, snapshot_complete: false },
   p1: { mode: 'snapshot', changes: [change('channel', CH, 10, { id: CH, name: 'general' })], next_cursor: 'd1', has_more: true, snapshot_complete: true },
   d1: { mode: 'delta', changes: [change('task', 't1', 12, { id: 't1', title: 'A2', row_version: 2 }), change('message', 'm1', 13, null, 'delete')], next_cursor: 'd2', has_more: false, snapshot_complete: true },
   d2: { mode: 'delta', changes: [], next_cursor: 'd2', has_more: false, snapshot_complete: true },
@@ -78,7 +78,7 @@ test('snapshot then delta pages are stored before each ack and resume from the l
     const [message] = await store.query("SELECT deleted, row FROM messages WHERE id = 'm1'");
     assert.equal(message.deleted, 1);
     assert.equal(message.row, null);
-    assert.equal((await store.query('SELECT * FROM actors'))[0].display_name, 'Ada');
+    assert.equal((await store.query('SELECT * FROM actors'))[0].display_name, 'Test agent');
 
     // Each ack follows the upsert that committed its cursor.
     const firstTasks = store.upserts.findIndex((u) => u.kind === 'tasks');

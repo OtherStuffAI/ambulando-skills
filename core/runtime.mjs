@@ -10,7 +10,8 @@ import { dirname, join } from 'node:path';
 import { ambulandoHome, ensurePrivateDir, layout, readConfig, updateConfig } from './service-paths.mjs';
 import { deviceInfo, enrollAgent, ensureDevice, hasAgent, keyStoreName, listAgents } from './identity-vault.mjs';
 import { generateSecret, normalizePublicKey, parseSecret } from './identity.mjs';
-import { hostSigner, hostSignerConfig } from './identity-host.mjs';
+import { requireId, validateBackend } from './remote-http.mjs';
+import { exitCodeFor } from './exit-codes.mjs';
 import { ensureService, packageVersion, ping, remoteSigner, remoteStore, request, startService, stopService } from './service.mjs';
 import { CONTEXT_FIELDS, clearSession, endSession, listSessions, newSessionId, readSession, resolveRouting, sessionIdFrom, updateSession } from './service-sessions.mjs';
 
@@ -18,7 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 /** Commands implemented by the runtime (for `commands --json` in the router). */
 export const commands = [
-  { command: 'init', summary: 'Enrol an existing identity (hidden prompt or --secret-stdin), or --generate / --host', local: true },
+  { command: 'init', summary: 'Enrol an existing identity (hidden prompt or --secret-stdin), or --generate', local: true },
   { command: 'start', summary: 'Start the per-user local service (auto-started when needed); --foreground to supervise', local: true },
   { command: 'stop', summary: 'Stop the local service', local: true },
   { command: 'status', summary: 'Service, device, identities and managed-broker state', local: true },
@@ -27,12 +28,12 @@ export const commands = [
   { command: 'context', summary: 'Show resolved routing; `context set --workspace … --channel … --thread …`, `context clear`', local: true },
   { command: 'session', summary: '`session start|show|end`; per-session routing isolation', local: true },
   { command: 'sessions list', summary: 'List sessions for the active identity', local: true },
-  { command: 'identities', summary: '`identities list`, `identities use <npub>`', local: true },
+  { command: 'identities', summary: '`identities list`, `identities use <npub>`, `identities configure [--backend] [--workspace] [--label]`', local: true },
   { command: 'device', summary: '`device show`: this machine\'s device identity', local: true },
   { command: 'devices', summary: 'Agent-device registration with NStack: devices challenge|prove|register|transfer|revoke|list|attest|self', local: false },
   { command: 'query', summary: 'Read-only SQL over local state: query [--json] "<sql>"', local: true },
   { command: 'schema', summary: 'Describe local SQL views: schema [view]', local: true },
-  { command: 'search', summary: 'Full-text search of local state', local: true },
+  { command: 'search', summary: 'Full-text search of local state; `search --q <text>` searches NStack (local fallback offline)', local: true },
 ];
 
 const LOCAL = new Set(['init', 'start', 'stop', 'status', 'whoami', 'doctor', 'context', 'session', 'sessions', 'identities', 'device', 'devices', 'query', 'schema', 'search']);
@@ -44,7 +45,7 @@ class UsageError extends Error {}
 function parse(args) {
   const rest = [], flags = {};
   const take = new Set(['--as', '--session', '--backend', '--label', ...CONTEXT_FIELDS.map(f => `--${f}`)]);
-  const bool = new Set(['--json', '--generate', '--secret-stdin', '--host', '--default', '--foreground', '--clear']);
+  const bool = new Set(['--json', '--generate', '--secret-stdin', '--default', '--foreground', '--clear']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
@@ -74,15 +75,17 @@ function stripSelectors(args) {
 const managed = env => Boolean(env.WINGMAN_CAPABILITY || env.WINGMAN_BROKER_URL);
 const print = value => { process.stdout.write(`${JSON.stringify(value, null, 2)}\n`); };
 
+// Standalone signing uses only the vault key enrolled on this device. Ambulando-launched agents use
+// the scoped Mac host bridge (core/host.mjs, AMBULANDO_HOST_BRIDGE): NIP-98 and message signatures
+// only, never generic event signing. The former generic host signer socket is retired.
 function activeIdentity(home, flags, env) {
   const config = readConfig(home);
-  const host = hostSignerConfig(env);
-  const chosen = flags.as || env.AMBULANDO_NPUB || host?.npub || config.defaultNpub
+  const chosen = flags.as || env.AMBULANDO_NPUB || config.defaultNpub
     || (listAgents(home).length === 1 ? listAgents(home)[0].npub : null);
   if (!chosen) return null;
   const { npub } = normalizePublicKey(chosen);
   const entry = config.identities?.[npub] ?? null;
-  const signer = host?.npub === npub ? 'host' : hasAgent(home, npub) ? 'vault' : entry?.signer ?? null;
+  const signer = hasAgent(home, npub) ? 'vault' : null;
   return { npub, signer, entry, config };
 }
 
@@ -126,13 +129,6 @@ async function readStdin() {
 
 async function init(home, flags, env) {
   ensurePrivateDir(home);
-  if (flags.host) {
-    const signer = await hostSigner(env);
-    if (!signer) throw new UsageError('--host requires AMBULANDO_HOST_SIGNER and AMBULANDO_HOST_NPUB');
-    const device = ensureDevice(home, env);
-    registerIdentity(home, signer.npub, 'host', flags);
-    return { ok: true, npub: signer.npub, signer: 'host', created: false, device: { npub: device.npub, created: device.created } };
-  }
   const modes = [flags.generate, flags['secret-stdin']].filter(Boolean).length;
   if (modes > 1) throw new UsageError('choose one of --generate or --secret-stdin');
   const secret = flags.generate ? generateSecret()
@@ -189,7 +185,6 @@ async function doctor(home, env) {
   await check('store module', () => { if (!existsSync(join(here, 'store.mjs'))) throw new Error('core/store.mjs missing'); return 'present'; });
   await check('remote module', () => { if (!existsSync(join(here, 'remote.mjs'))) throw new Error('core/remote.mjs missing'); return 'present'; });
   await check('service', async () => { const info = await ping(home); return info ? `running pid ${info.pid}` : 'stopped (starts on demand)'; });
-  if (hostSignerConfig(env)) await check('host signer', async () => (await hostSigner(env)).npub);
   return { ok: checks.every(c => c.ok), managedBroker: managed(env), checks };
 }
 
@@ -229,12 +224,11 @@ async function syncFreshness(home, env) {
 }
 
 async function signerFor(home, id, env) {
-  if (id.signer === 'host') return (await hostSigner(env)).signEvent;
   await ensureService(home, { env });
   return remoteSigner(home, id.npub);
 }
 
-async function handle(home, rest, flags, env) {
+async function handle(home, rest, flags, env, rawArgs) {
   const [command, sub] = rest;
   const sessionId = sessionIdFrom({ flag: flags.session, env });
   const explicit = Object.fromEntries(CONTEXT_FIELDS.filter(f => flags[f] != null).map(f => [f, flags[f]]));
@@ -279,7 +273,18 @@ async function handle(home, rest, flags, env) {
         updateConfig(home, c => { c.defaultNpub = npub; });
         return print({ ok: true, default: npub });
       }
-      throw new UsageError('identities list|use <npub>');
+      if (sub === 'configure') {
+        // Persist the backend/workspace/label for an enrolled identity, so --backend is not needed on every call.
+        const id = requireIdentity(home, flags, env);
+        const changes = {};
+        if (flags.backend !== undefined) changes.backend = validateBackend(flags.backend);
+        if (flags.workspace !== undefined) changes.workspace = requireId(flags.workspace, 'workspace');
+        if (flags.label !== undefined) changes.label = String(flags.label);
+        if (!Object.keys(changes).length) throw new UsageError('identities configure needs --backend, --workspace or --label');
+        updateConfig(home, c => { c.identities[id.npub] = { ...(c.identities[id.npub] ?? { signer: 'vault' }), ...changes }; });
+        return print({ ok: true, npub: id.npub, ...readConfig(home).identities[id.npub] });
+      }
+      throw new UsageError('identities list|use <npub>|configure [--backend <origin>] [--workspace <uuid>] [--label <text>]');
     }
     case 'device': {
       if (sub && sub !== 'show') throw new UsageError('device show');
@@ -334,6 +339,8 @@ async function handle(home, rest, flags, env) {
       return print(result);
     }
     case 'query': case 'schema': case 'search': {
+      // `search --q` is the NStack search (remote.mjs, with its own offline fallback); positional text is local.
+      if (command === 'search' && rest.some(a => a === '--q' || a.startsWith('--q='))) return delegateRemote(home, rawArgs, flags, env);
       const id = requireIdentity(home, flags, env);
       await ensureService(home, { env });
       const store = remoteStore(home, id.npub);
@@ -347,7 +354,7 @@ async function handle(home, rest, flags, env) {
       }
       if (command === 'schema') return print(await store.schema(text || undefined));
       if (!text.trim()) throw new UsageError('search <text>');
-      return print(await store.search(text));
+      return print({ ok: true, source: 'local', query: text, results: await store.search(text) });
     }
   }
   return null;
@@ -379,7 +386,7 @@ async function delegateRemote(home, args, flags, env) {
   // Operations remote.mjs does not implement stay with the legacy CLI.
   if (result?.ok === false && result.error?.code === 'unknown_command') return null;
   print(result);
-  return result?.ok === false ? 1 : 0;
+  return result?.ok === false ? exitCodeFor(result.error?.code, result.error?.status) : 0;
 }
 
 export async function run(args, { env = process.env } = {}) {
@@ -391,22 +398,28 @@ export async function run(args, { env = process.env } = {}) {
     return runHost(args, { env, openStore: async ({ npub }) => (await import('./store.mjs')).openStore({ root: home, npub }) });
   }
   if (!args.length || PASSTHROUGH.has(args[0])) return null;
+  if (env.AMBULANDO_HOST_SIGNER) {
+    // Fail closed rather than quietly switching to a vault key the launcher did not intend.
+    process.stderr.write(`${JSON.stringify({ ok: false, code: 'host_signer_retired', error: 'AMBULANDO_HOST_SIGNER (generic host signing) is retired. Ambulando-launched agents use the scoped host bridge (AMBULANDO_HOST_BRIDGE=v1); standalone agents enrol with `init`. Unset AMBULANDO_HOST_SIGNER.' })}\n`);
+    return exitCodeFor('host_signer_retired');
+  }
   try {
     const { rest, flags } = parse(args);
     const command = rest[0];
-    const explicitStandalone = Boolean(flags.as || env.AMBULANDO_NPUB || env.AMBULANDO_HOST_SIGNER);
+    const explicitStandalone = Boolean(flags.as || env.AMBULANDO_NPUB);
     if (LOCAL.has(command)) {
       // In a managed Autopilot session, identity-bound local commands defer to the
       // broker unless a standalone identity is selected or already enrolled.
       const needsIdentity = !['init', 'start', 'stop', 'status', 'doctor', 'device'].includes(command);
       if (managed(env) && needsIdentity && !explicitStandalone && !activeIdentity(home, flags, env)?.signer) return null;
-      const code = await handle(home, rest, flags, env);
+      const code = await handle(home, rest, flags, env, args);
       return code === null ? null : (code ?? 0);
     }
     if (managed(env) && !explicitStandalone) return null;
     return await delegateRemote(home, args, flags, env);
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: error.message, ...(error.code ? { code: error.code } : {}) })}\n`);
-    return error instanceof UsageError ? 2 : 1;
+    process.stderr.write(`${JSON.stringify({ ok: false, error: error.message, ...(error.code ? { code: error.code } : {}),
+      ...(error.status ? { status: error.status } : {}), ...(error.details ? { details: error.details } : {}) })}\n`);
+    return error instanceof UsageError ? 2 : exitCodeFor(error.code, error.status);
   }
 }

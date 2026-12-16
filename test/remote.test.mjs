@@ -8,10 +8,10 @@ import { validateBackend } from '../core/remote-http.mjs';
 import { canonicalMentionsSha256, eventId, hexToNpub, npubToHex } from '../core/remote-nostr.mjs';
 import { makeSigner, makeStore, sha256, startFakeNStack } from './remote-fixture.mjs';
 
-const WS = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
-const CH = '0617d526-88dc-4dc2-9876-08349ab60eca';
-const TH = '76a96978-0c52-496c-b962-5e2b0cccf02c';
-const TASK = 'e7cf8f0d-2efd-474c-9973-938d4ff01eee';
+const WS = '20000000-0000-4000-8000-0000000000a1';
+const CH = '10000000-0000-4000-8000-0000000000c1';
+const TH = '30000000-0000-4000-8000-0000000000e1';
+const TASK = '50000000-0000-4000-8000-0000000000f1';
 const DOC = '11111111-2222-4333-8444-555555555555';
 const OBJ = '99999999-8888-4777-8666-555555555555';
 const MSG = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -132,6 +132,7 @@ test('task operations use the Tower routes with signed payloads', async () => {
   const { server, ctx } = await setup({
     [`POST ${P}/channels/:ch/tasks`]: ({ body }) => ({ status: 201, body: { task: { id: TASK, title: body.title } } }),
     [`PATCH ${P}/tasks/:id`]: () => ({ body: { task: { id: TASK, row_version: 2 } } }),
+    [`GET ${P}/tasks/:id`]: () => ({ body: { task: { id: TASK, row_version: 1 } } }),
     [`POST ${P}/tasks/:id/state`]: () => ({ body: { task: { id: TASK, state: 'review' } } }),
     [`POST ${P}/tasks/:id/comments`]: () => ({ status: 201, body: { comment: { id: MSG } } }),
     [`GET ${P}/tasks/:id/comments`]: ({ query }) => ({ body: query.cursor ? { comments: [{ id: 2 }], next_cursor: null } : { comments: [{ id: 1 }], next_cursor: 'c2' } }),
@@ -140,7 +141,24 @@ test('task operations use the Tower routes with signed payloads', async () => {
     const created = await remote(['tasks', 'create', '--title', 'Ship it', '--priority', 'rock', '--metadata', '{"k":1}'], ctx);
     assert.equal(created.task.title, 'Ship it');
     assert.deepEqual(server.requests[0].body.metadata, { k: 1 });
-    assert.equal((await remote(['tasks', 'update', TASK, '--row-version', '1', '--title', 'New'], ctx)).ok, true);
+    const updated = await remote(['tasks', 'update', TASK, '--row-version', '1', '--title', 'New'], ctx);
+    assert.equal(updated.ok, true);
+    assert.equal(updated.row_version_check, 'client_precheck', 'title updates are not row-version checked by NStack');
+    // A stale --row-version is refused before any write (NStack would let the title PATCH win).
+    const patchesBefore = server.requests.filter((r) => r.method === 'PATCH').length;
+    const stale = await remote(['tasks', 'update', TASK, '--row-version', '3', '--title', 'Lost update'], ctx);
+    assert.equal(stale.ok, false);
+    assert.equal(stale.error.code, 'stale_row_version');
+    assert.equal(stale.error.status, 409);
+    assert.deepEqual(stale.error.details, { current_row_version: 1, submitted_row_version: 3 });
+    assert.equal(server.requests.filter((r) => r.method === 'PATCH').length, patchesBefore);
+    // The state route is last-writer-wins on NStack too: a stale --row-version is refused locally.
+    const staleState = await remote(['tasks', 'state', TASK, '--state', 'done', '--row-version', '2'], ctx);
+    assert.equal(staleState.error.code, 'stale_row_version');
+    assert.equal(staleState.error.conflict, true);
+    assert.equal((await remote(['tasks', 'state', TASK, '--state', 'done', '--row-version', '1'], ctx)).row_version_check, 'client_precheck');
+    const assigned = await remote(['tasks', 'update', TASK, '--row-version', '1', '--metadata', '{"assigned_to_npub":null}'], ctx);
+    assert.equal(assigned.row_version_check, 'nstack');
     assert.equal((await remote(['tasks', 'state', TASK, '--state', 'review'], ctx)).task.state, 'review');
     assert.equal((await remote(['tasks', 'comment', TASK, '--body', 'done'], ctx)).ok, true);
     const comments = await remote(['tasks', 'comments', TASK], ctx);

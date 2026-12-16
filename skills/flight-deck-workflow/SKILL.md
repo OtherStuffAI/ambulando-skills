@@ -192,15 +192,15 @@ If the work belongs on a task, update the task first, then reply in chat with th
 
 ## Human-friendly final updates for substantial work
 
-For Pete-facing handoffs, explain the delivered experience in plain language (Pete's preference, 2026-10-14). After long-running or delegated work, give a self-contained final overview without waiting for Pete to ask what was implemented.
+For handoffs to the requesting person, explain the delivered experience in plain language. After long-running or delegated work, give a self-contained final overview without waiting for them to ask what was implemented.
 
 - Lead with what is now available and whether it is live, ready for review, source-only, partially delivered or blocked. Use only the status supported by evidence.
-- Describe what Pete or a user can now do and see. Use a short list when several behaviors are easier to scan; explain reusable platform functionality separately when relevant.
+- Describe what the requester or a user can now do and see. Use a short list when several behaviors are easier to scan; explain reusable platform functionality separately when relevant.
 - Summarize meaningful verification in everyday terms: what real actions were tried and what was preserved. Distinguish live checks from local or simulated tests.
 - State known issues, remaining limitations and their practical impact plainly. Do not turn an untested case into a success claim; say “no known blocker in the tested experience” only when supported.
 - End with review ownership or the concrete next step, plus an accessible Flight Deck task/document or hosted app link when useful.
 
-Keep commit hashes, UUIDs, worker/dispatch identifiers, assertion counts, internal filenames and detailed technical chronology in task comments, evidence documents or ignored handoffs unless Pete needs them to act. Technical milestone reports from workers are inputs to the manager's overview, not a substitute for it. Do not present source completion as live completion. Scale the length to the work; a concise, connected explanation is better than a raw status dump. For blocked work, explain what already works, what prevents completion and the next action.
+Keep commit hashes, UUIDs, worker/dispatch identifiers, assertion counts, internal filenames and detailed technical chronology in task comments, evidence documents or ignored handoffs unless the requester needs them to act. Technical milestone reports from workers are inputs to the manager's overview, not a substitute for it. Do not present source completion as live completion. Scale the length to the work; a concise, connected explanation is better than a raw status dump. For blocked work, explain what already works, what prevents completion and the next action.
 
 ## Working A Task
 
@@ -234,6 +234,8 @@ POST  /api/v4/flightdeck-pg/workspaces/:workspaceId/tasks/:taskId/state
 POST  /api/v4/flightdeck-pg/workspaces/:workspaceId/tasks/:taskId/comments
 PATCH /api/v4/flightdeck-pg/workspaces/:workspaceId/tasks/:taskId
 ```
+
+Task PATCH (`title`, `description`, `priority`) and the state route are last-writer-wins. NStack checks `row_version` only for `assigned_to_npub`, `parent_task_id` and `predecessor_task_ids`. Re-read the task immediately before editing those fields, and pass the version you read. The standalone CLI's `tasks update` and `tasks state` with `--row-version` refuse a version that is already stale, but they cannot stop a concurrent write that lands between its read and its write. After a substantial description edit, read the task back to confirm that your text is the current version.
 
 ## Writing Documents
 

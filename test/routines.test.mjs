@@ -28,7 +28,7 @@ const FIXTURE = JSON.parse(readFileSync(join(ROOT, 'test/fixtures/routine-v6-can
 const WORKSPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const CHANNEL_ID = FIXTURE.channel_id;
 const DEVICE_ID = FIXTURE.assigned_device_id;
-const APP_NPUB = 'npub1hd37reqgfcnz3pvzj4grknd2nkzc94p9ercmunrxx22razr2rfxsw6dns5';
+const APP_NPUB = 'npub156n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56nqgdssjq';
 const ORIGIN = 'https://nstack.example.invalid';
 
 function validCapabilities() {
@@ -183,12 +183,12 @@ test('shared canonical v6 fixture matches exact digests, mentions, waves, and ro
   assert.equal(dag.definitionSha256, FIXTURE.branch_join_v1.definition_sha256);
   assert.equal(dag.permissionsSha256, FIXTURE.branch_join_v1.permissions_sha256);
   assert.deepEqual(previewRoutine(dag).waves, FIXTURE.branch_join_v1.waves);
-  assert.deepEqual(previewRoutine(dag).branches, [{ from: 'socrates', parallel_recipients: ['rick', 'brick'] }]);
-  assert.deepEqual(previewRoutine(dag).joins, [{ step_key: 'ada', from: ['rick', 'brick'] }]);
+  assert.deepEqual(previewRoutine(dag).branches, [{ from: 'reviewer', parallel_recipients: ['briefer', 'risk_check'] }]);
+  assert.deepEqual(previewRoutine(dag).joins, [{ step_key: 'synthesis', from: ['briefer', 'risk_check'] }]);
 
   const edited = applyRoutineEdit(dag, {
     summary: 'Updated summary after UI or CLI edit.',
-    steps: dag.steps.map(s => (s.key === 'socrates'
+    steps: dag.steps.map(s => (s.key === 'reviewer'
       ? { ...s, prompt: 'Review activity across ~/code and highlight blocked releases.' }
       : s)),
   }, { versionId: FIXTURE.branch_join_edited_v2.payload.version_id });
@@ -198,8 +198,8 @@ test('shared canonical v6 fixture matches exact digests, mentions, waves, and ro
   assert.equal(edited.definitionSha256, FIXTURE.branch_join_edited_v2.definition_sha256);
   assert.equal(edited.permissionsSha256, FIXTURE.branch_join_edited_v2.permissions_sha256);
   // Unknown fields on both the edited step and schedule must survive verbatim!
-  const socratesConfig = JSON.parse(edited.payload.steps[0].config_json);
-  assert.deepEqual(socratesConfig.x_preserved_hint, { collapsed: false, version: 1 });
+  const reviewerConfig = JSON.parse(edited.payload.steps[0].config_json);
+  assert.deepEqual(reviewerConfig.x_preserved_hint, { collapsed: false, version: 1 });
   const scheduleConfig = JSON.parse(edited.payload.triggers.find(t => t.kind === 'schedule').config_json);
   assert.equal(scheduleConfig.x_preserved_schedule_tag, 'morning-window');
 });
@@ -213,7 +213,7 @@ test('fail-closed validation rejects unsupported step/trigger kinds, cycles, bro
       step_key: 'step_a',
       title: 'Step A',
       kind: 'agent',
-      agent: FIXTURE.agents.socrates,
+      agent: FIXTURE.agents.reviewer,
       prompt: 'Do work.',
       depends_on: [],
       permissions: [],
@@ -275,30 +275,30 @@ test('offline CLI validate & preview work without network and resolve friendly F
     name: 'Morning pipeline',
     summary: 'Multi-agent morning check',
     device: DEVICE_ID,
-    schedule: { timezone: 'Australia/Perth', weekdays: [1, 2, 3, 4, 5], hour: 6, minute: 0 },
+    schedule: { timezone: 'UTC', weekdays: [1, 2, 3, 4, 5], hour: 6, minute: 0 },
     steps: [
-      { step_key: 'socrates', title: 'Socrates', kind: 'agent', agent: FIXTURE.agents.socrates, prompt: 'Inspect repos', depends_on: [], inputs: {} },
-      { step_key: 'rick', title: 'Rick', kind: 'agent', agent: FIXTURE.agents.rick, prompt: 'Briefing', depends_on: ['socrates'], inputs: { summary: 'socrates.result' } },
-      { step_key: 'brick', title: 'Brick', kind: 'agent', agent: FIXTURE.agents.brick, prompt: 'Risks', depends_on: ['socrates'], inputs: { summary: 'socrates.result' } },
+      { step_key: 'reviewer', title: 'Reviewer', kind: 'agent', agent: FIXTURE.agents.reviewer, prompt: 'Inspect repos', depends_on: [], inputs: {} },
+      { step_key: 'briefer', title: 'Briefer', kind: 'agent', agent: FIXTURE.agents.briefer, prompt: 'Briefing', depends_on: ['reviewer'], inputs: { summary: 'reviewer.result' } },
+      { step_key: 'risk_check', title: 'Risk check', kind: 'agent', agent: FIXTURE.agents.risk_check, prompt: 'Risks', depends_on: ['reviewer'], inputs: { summary: 'reviewer.result' } },
     ],
   });
 
   const validated = await runRoutinesCommand(['routines', 'validate', '--channel', CHANNEL_ID, '--draft-json', draftJson]);
   assert.equal(validated.ok, true);
   assert.equal(validated.valid, true);
-  assert.deepEqual(validated.order, ['socrates', 'rick', 'brick']);
+  assert.deepEqual(validated.order, ['reviewer', 'briefer', 'risk_check']);
   assert.equal(validated.waves.length, 2);
   assert.equal(validated.waves[1].parallel, true);
   assert.match(validated.mention, /^@\[Morning pipeline\]\(mention:routine:[0-9a-f-]{36}\)$/);
 
   const previewed = await runRoutinesCommand([
     'routines', 'preview', '--channel', CHANNEL_ID, '--draft-json', draftJson,
-    '--sample-replies-json', JSON.stringify({ socrates: 'All builds green.' }),
+    '--sample-replies-json', JSON.stringify({ reviewer: 'All builds green.' }),
   ]);
   assert.equal(previewed.ok, true);
-  const rickStep = previewed.steps.find(s => s.step_key === 'rick');
-  assert.equal(rickStep.bindings[0].label, 'Socrates → Final reply (socrates.result)');
-  assert.match(rickStep.resolved_prompt_preview, /All builds green\./);
+  const brieferStep = previewed.steps.find(s => s.step_key === 'briefer');
+  assert.equal(brieferStep.bindings[0].label, 'Reviewer → Final reply (reviewer.result)');
+  assert.match(brieferStep.resolved_prompt_preview, /All builds green\./);
 });
 
 test('standalone Core round-trip: create -> show -> edit (preserving unknown fields & extra triggers) -> list -> runs without approval bypass', async () => {
@@ -319,16 +319,16 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   const apiActorId = '99999999-9999-4999-8999-999999999999';
   const created = await runRoutinesCommand(['routines', 'create', '--draft-json', JSON.stringify({
     name: 'Daily repo check',
-    summary: 'Socrates checks repos, Rick summarises.',
+    summary: 'Reviewer checks repos, Briefer summarises.',
     device: DEVICE_ID,
-    schedule: { timezone: 'Australia/Perth', weekdays: [1, 2, 3, 4, 5, 6, 7], hour: 6, minute: 0, x_ui_tz_mode: 'device' },
+    schedule: { timezone: 'UTC', weekdays: [1, 2, 3, 4, 5, 6, 7], hour: 6, minute: 0, x_ui_tz_mode: 'device' },
     triggers: [
       { trigger_key: 'manual', kind: 'manual', config_json: '{"x_manual_note":"keep"}' },
       { trigger_key: 'api', kind: 'api', config_json: JSON.stringify({ actor_id: apiActorId, x_api_tag: 'ci' }) },
     ],
     steps: [
-      { step_key: 'socrates', title: 'Socrates', kind: 'agent', agent: FIXTURE.agents.socrates, prompt: 'Check ~/code', depends_on: [], inputs: {}, extra_config: { x_keep_me: 42 } },
-      { step_key: 'rick', title: 'Rick', kind: 'agent', agent: FIXTURE.agents.rick, prompt: 'Write summary', depends_on: ['socrates'], inputs: { review: 'socrates.result' } },
+      { step_key: 'reviewer', title: 'Reviewer', kind: 'agent', agent: FIXTURE.agents.reviewer, prompt: 'Check ~/code', depends_on: [], inputs: {}, extra_config: { x_keep_me: 42 } },
+      { step_key: 'briefer', title: 'Briefer', kind: 'agent', agent: FIXTURE.agents.briefer, prompt: 'Write summary', depends_on: ['reviewer'], inputs: { review: 'reviewer.result' } },
     ],
   })], { remoteCtx });
 
@@ -356,10 +356,10 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   assert.equal(shown1.approved, true);
   assert.equal(shown1.base.number, 1);
 
-  // 3. Edit v1 -> v2 via convenience flags (changing prompt of socrates and time to 06:30)
+  // 3. Edit v1 -> v2 via convenience flags (changing prompt of reviewer and time to 06:30)
   const edited = await runRoutinesCommand([
     'routines', 'edit', created.routine_id,
-    '--step-key', 'socrates',
+    '--step-key', 'reviewer',
     '--prompt', 'Check ~/code and flag pending releases',
     '--time', '06:30',
   ], { remoteCtx });
@@ -374,9 +374,9 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   assert.equal(shown2.ok, true);
   assert.equal(shown2.approved, false, 'edited version must require fresh human approval');
   assert.equal(shown2.version.version_no, 2);
-  const socratesCfg = JSON.parse(shown2.payload.steps[0].config_json);
-  assert.equal(socratesCfg.x_keep_me, 42);
-  assert.equal(socratesCfg.prompt, 'Check ~/code and flag pending releases');
+  const reviewerCfg = JSON.parse(shown2.payload.steps[0].config_json);
+  assert.equal(reviewerCfg.x_keep_me, 42);
+  assert.equal(reviewerCfg.prompt, 'Check ~/code and flag pending releases');
   const manualTrig = shown2.payload.triggers.find(t => t.kind === 'manual');
   assert.equal(JSON.parse(manualTrig.config_json).x_manual_note, 'keep');
   const schedTrig = shown2.payload.triggers.find(t => t.kind === 'schedule');
@@ -410,12 +410,12 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   });
   mock.tables.step_results.set('f1111111-1111-4111-8111-111111111111', {
     id: 'f1111111-1111-4111-8111-111111111111', workspace_id: WORKSPACE_ID, container_id: CHANNEL_ID,
-    run_id: runId, step_key: 'socrates', attempt: 1, state: 'succeeded',
+    run_id: runId, step_key: 'reviewer', attempt: 1, state: 'succeeded',
     result: 'Found 3 updated repos.', data_json: null, started_at: '2026-12-16T06:00:01Z', finished_at: '2026-12-16T06:00:12Z', deleted_at: null,
   });
   mock.tables.step_results.set('f2222222-2222-4222-8222-222222222222', {
     id: 'f2222222-2222-4222-8222-222222222222', workspace_id: WORKSPACE_ID, container_id: CHANNEL_ID,
-    run_id: runId, step_key: 'rick', attempt: 1, state: 'failed',
+    run_id: runId, step_key: 'briefer', attempt: 1, state: 'failed',
     result: 'Agent session timed out.', data_json: '{"error":"timeout"}', started_at: '2026-12-16T06:00:13Z', finished_at: '2026-12-16T06:02:13Z', deleted_at: null,
   });
 
@@ -423,7 +423,7 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   assert.equal(runs.ok, true);
   assert.equal(runs.count, 1);
   assert.equal(runs.runs[0].steps.length, 2);
-  assert.equal(runs.runs[0].steps.find(s => s.step_key === 'rick').state, 'failed');
+  assert.equal(runs.runs[0].steps.find(s => s.step_key === 'briefer').state, 'failed');
 });
 
 test('draft creation -> draft reconstruction from tables -> propose promotion round-trip', async () => {
@@ -441,10 +441,10 @@ test('draft creation -> draft reconstruction from tables -> propose promotion ro
     '--name', 'Simple 6am check',
     '--summary', 'Daily 6am repo review',
     '--device', DEVICE_ID,
-    '--agent', FIXTURE.agents.socrates,
+    '--agent', FIXTURE.agents.reviewer,
     '--prompt', 'Review activity in ~/code.',
     '--time', '06:00',
-    '--timezone', 'Australia/Perth',
+    '--timezone', 'UTC',
   ], { remoteCtx });
 
   assert.equal(draft.ok, true, JSON.stringify(draft));
@@ -506,7 +506,7 @@ test('managed Autopilot broker session resolves app-data-bindings and signs NIP-
     '--device', DEVICE_ID,
     '--prompt', 'Summarise daily changes.',
     '--time', '06:00',
-    '--timezone', 'Australia/Perth',
+    '--timezone', 'UTC',
   ], { env, fetchImpl });
 
   assert.equal(created.ok, true, JSON.stringify(created));
@@ -559,7 +559,7 @@ test('validate and preview of a canonical edition payload keep ids, outputs and 
   assert.equal(routed.definition_sha256, FIXTURE.branch_join_v1.definition_sha256);
 
   // A tampered canonical payload must not silently pass under its claimed identity.
-  const tampered = { ...payload, outputs_json: '{"final_briefing":"rick.result"}' };
+  const tampered = { ...payload, outputs_json: '{"final_briefing":"briefer.result"}' };
   const ok = await runRoutinesCommand(
     ['routines', 'validate', '--draft-json', JSON.stringify(tampered), '--channel', CHANNEL_ID],
     { env: {} },
@@ -576,7 +576,7 @@ test('drafts may use canonical inputs_json/outputs_json strings but not conflict
   const plan = buildRoutinePlan(draft, { channel: CHANNEL_ID });
   assert.equal(plan.payload.outputs_json, base.outputs_json);
   assert.throws(
-    () => buildRoutinePlan({ ...draft, outputs: { other: 'ada.result' } }, { channel: CHANNEL_ID }),
+    () => buildRoutinePlan({ ...draft, outputs: { other: 'synthesis.result' } }, { channel: CHANNEL_ID }),
     err => err.code === 'invalid_definition',
   );
   assert.throws(
@@ -612,17 +612,17 @@ test('runs reports ledger outcomes with per-step results and errors, and rejects
   const created = await runRoutinesCommand(['routines', 'create', '--draft-json', JSON.stringify({
     name: 'Ledger check', summary: 'Two parallel agents.', device: DEVICE_ID,
     steps: [
-      { step_key: 'socrates', title: 'Socrates', kind: 'agent', agent: FIXTURE.agents.socrates, prompt: 'Review', depends_on: [], inputs: {} },
-      { step_key: 'rick', title: 'Rick', kind: 'agent', agent: FIXTURE.agents.rick, prompt: 'Brief', depends_on: ['socrates'], inputs: { review: 'socrates.result' } },
+      { step_key: 'reviewer', title: 'Reviewer', kind: 'agent', agent: FIXTURE.agents.reviewer, prompt: 'Review', depends_on: [], inputs: {} },
+      { step_key: 'briefer', title: 'Briefer', kind: 'agent', agent: FIXTURE.agents.briefer, prompt: 'Brief', depends_on: ['reviewer'], inputs: { review: 'reviewer.result' } },
     ],
   })], { remoteCtx });
   assert.equal(created.ok, true, JSON.stringify(created));
 
   const result = {
-    state: 'failed', error: 'Rick is not running on this Mac', error_code: 'agent_unavailable', failed_step: 'rick',
+    state: 'failed', error: 'Briefer is not running on this Mac', error_code: 'agent_unavailable', failed_step: 'briefer',
     steps: {
-      socrates: { state: 'succeeded', result: '3 repositories changed' },
-      rick: { state: 'failed', error: 'Rick is not running on this Mac', error_code: 'agent_unavailable' },
+      reviewer: { state: 'succeeded', result: '3 repositories changed' },
+      briefer: { state: 'failed', error: 'Briefer is not running on this Mac', error_code: 'agent_unavailable' },
     },
   };
   const occurrence = 'abababab-abab-4bab-8bab-abababababab';
@@ -646,9 +646,9 @@ test('runs reports ledger outcomes with per-step results and errors, and rejects
   assert.equal(entry.occurrence_id, occurrence);
   assert.equal(entry.trigger_kind, 'manual');
   assert.equal(entry.outcome.state, 'failed');
-  assert.equal(entry.outcome.failed_step, 'rick');
+  assert.equal(entry.outcome.failed_step, 'briefer');
   assert.deepEqual(entry.outcome.steps.map(s => [s.step_key, s.state, s.error_code]),
-    [['socrates', 'succeeded', null], ['rick', 'failed', 'agent_unavailable']]);
+    [['reviewer', 'succeeded', null], ['briefer', 'failed', 'agent_unavailable']]);
   assert.equal(mock.ledgerRequests[0].channel_id, CHANNEL_ID);
 
   // A result that no longer matches its signed completion digest is reported, not shown as history.

@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { manageSkills } from '../scripts/install-skills.mjs';
 import { MODES, detectMode, flagValue, standaloneEnv } from './managed.mjs';
+import { EXIT, EXIT_BY_CODE } from './exit-codes.mjs';
 import { AUTOPILOT_OPERATIONS, autopilotOperation } from './managed-autopilot.mjs';
 import { ROUTINE_SUBCOMMANDS, runRoutinesCommand } from './routines.mjs';
 
@@ -112,7 +113,7 @@ const CORE_REMOTE_DEFAULT = ['service', 'workspaces list', 'me', 'scopes list', 
   ...ROUTINE_SUBCOMMANDS.map(([name]) => name)];
 // Local Core runtime commands (core/runtime.mjs `commands`). Used when the runtime cannot be loaded.
 const RUNTIME_DEFAULT = [
-  ['init', 'Enrol an existing identity (hidden prompt or --secret-stdin), or --generate / --host'],
+  ['init', 'Enrol an existing identity (hidden prompt or --secret-stdin), or --generate'],
   ['start', 'Start the per-user local service'], ['stop', 'Stop the local service'],
   ['status', 'Local Core service, device and identities'], ['whoami', 'Active agent identity, signer, device and session'],
   ['doctor', 'Check runtime, vault, permissions and modules'], ['context', 'Resolved session routing; context set|clear'],
@@ -121,6 +122,8 @@ const RUNTIME_DEFAULT = [
   ['devices', 'Agent-device registration with NStack: devices challenge|prove|register|transfer|revoke|list|attest|self'],
   ['query', 'Read-only SQL over local state'], ['schema', 'Describe local SQL views'], ['search', 'Full-text search of local state'],
 ];
+// Read-only local store commands a host-bridge job may run, scoped to its bound backend and workspace.
+const HOST_LOCAL_READS = new Set(['query', 'schema', 'search']);
 // Local commands that never need an identity; safe in any non-bridge mode.
 const IDENTITY_FREE = new Set(['init', 'start', 'stop', 'doctor', 'device', 'identities']);
 // Proposed public names without an implementation in any mode. Reported, never routed.
@@ -148,16 +151,6 @@ const FD_AREAS = new Set(LEGACY_FLIGHTDECK.map(([path]) => path.split(' ')[0]));
 const TOP_AREAS = new Set(['dispatch', 'forgejo', 'topics']);
 /** Bundled top-level groups; `session`/`sessions` belong to Core except for `session queue`. */
 const isTopLevel = (first, second) => TOP_AREAS.has(first) || ((first === 'session' || first === 'sessions') && second === 'queue');
-const EXIT = { ok: 0, error: 1, usage: 2, unavailable: 69, denied: 77 };
-const EXIT_BY_CODE = {
-  usage: EXIT.usage, invalid_argument: EXIT.usage, missing_context: EXIT.usage, unknown_command: EXIT.usage,
-  invalid_definition: EXIT.usage, invalid_dependency: EXIT.usage, invalid_mapping: EXIT.usage,
-  unsupported_step_kind: EXIT.usage, unsupported_trigger_kind: EXIT.usage,
-  requires_managed_session: EXIT.unavailable, autopilot_unavailable: EXIT.unavailable, not_implemented: EXIT.unavailable,
-  host_bridge_only: EXIT.unavailable, standalone_unsupported: EXIT.unavailable, no_identity: EXIT.unavailable,
-  profile_unavailable: EXIT.unavailable,
-  unauthenticated: EXIT.denied, denied: EXIT.denied, unsupported_authority: EXIT.denied,
-};
 
 /** Generated alias table: `<plural|singular> <action>` → the bundled spelling. */
 function nounAliases() {
@@ -249,7 +242,7 @@ export function commandInventory({ runtimeCommands, coreRemote = CORE_REMOTE_DEF
   for (const [command, summary] of BUILTIN) add(command, { summary, handlers: modes('builtin', 'builtin', 'builtin') });
   for (const [command, summary] of runtime) {
     const managed = IDENTITY_FREE.has(command) ? 'core' : null;
-    const host = command === 'doctor' ? 'core' : null;
+    const host = command === 'doctor' ? 'core' : HOST_LOCAL_READS.has(command) ? 'host-local' : null;
     add(command, { summary, group: 'core', handlers: modes(host, managed, 'core'),
       ...(managed ? {} : { note: 'In a managed session, pass --as <npub> to use the standalone identity.' }) });
   }
@@ -597,6 +590,8 @@ export async function main(args, io = {}) {
       if (autopilot || isTopLevel(first, second)) {
         return fail(`${name} needs a managed Autopilot session; the Mac host bridge does not provide one.`, 'requires_managed_session');
       }
+      // Local reads of the helper-authenticated agent's store, limited to the job's backend and workspace.
+      if (HOST_LOCAL_READS.has(first)) return (io.runHost ?? defaultRunHost)(args, { env });
       if (RUNTIME_DEFAULT.some(([path]) => path.split(' ')[0] === first)) {
         return fail(`${first} uses a local Ambulando identity, which is disabled inside a Mac host bridge job.`, 'host_bridge_only');
       }

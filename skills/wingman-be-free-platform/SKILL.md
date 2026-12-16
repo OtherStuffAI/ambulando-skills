@@ -26,12 +26,14 @@ Before adding an endpoint, app table, migration or shared contract, read [the pl
 
 ## Locate the active checkout
 
-Current machines may use `~/code/wm`; older machines may use `~/code/wingmanbefree`. Inspect before assuming:
+Checkout locations vary by machine. Prefer `AUTOPILOT_REPO`, `TOWER_REPO` and `FLIGHTDECK_REPO` when set, then the project's recorded directory. Otherwise search the user's code root and confirm the result before acting:
 
 ```bash
-for root in "$HOME/code/wm" "$HOME/code/wingmanbefree"; do
-  [ -d "$root" ] && printf '%s\n' "$root"
+for var in AUTOPILOT_REPO TOWER_REPO FLIGHTDECK_REPO; do
+  value=$(printenv "$var") && printf '%s=%s\n' "$var" "$value"
 done
+find "${WINGMAN_CODE_ROOT:-$HOME/code}" -maxdepth 3 -type d -name .git 2>/dev/null \
+  | grep -E '/(autopilot|tower|wingman-tower|flightdeck|wm-fd-2|wmapp)/\.git$'
 ```
 
 Typical current names are:

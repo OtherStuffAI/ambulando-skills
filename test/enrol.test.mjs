@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { generateSecret, publicKeyOf, signWithSecret, verifyEvent } from '../core/identity.mjs';
 import { agentDevicesBase, enrol, parseEnrolArgs, proofContent, proofStatement } from '../core/enrol.mjs';
 
-const WS = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
+const WS = '20000000-0000-4000-8000-0000000000a1';
 const BACKEND = 'https://tower.example.invalid/base/';
 const BASE = `https://tower.example.invalid/base/api/v4/flightdeck-pg/workspaces/${WS}/agent-devices`;
 const NOW = 1_800_000_000;

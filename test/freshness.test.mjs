@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from '../core/store.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const NPUB = 'npub1rnp4tf7slx2ru8j0wxztnvxp8287mhwv73fuqvpg9ghqk0xux94slrqrax';
+const NPUB = 'npub15kj6tfd95kj6tfd95kj6tfd95kj6tfd95kj6tfd95kj6tfd95kjs9mhh8g';
 const BACKEND = 'https://nstack.example';
 const WS = '11111111-2222-4333-8444-555555555555';
 const { NODE_TEST_CONTEXT: _ignored, ...parentEnv } = process.env;

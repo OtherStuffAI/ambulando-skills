@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { normalizePublicKey, verifyEvent } from './identity.mjs';
+import { httpError } from './remote-http.mjs';
 
 export const NIP98_KIND = 27235;
 export const PROOF_KIND = 27236;
@@ -44,7 +45,7 @@ function canonicalNpub(value, field) {
 
 function deviceName(value) {
   if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\u0000-\u001f\u007f]/.test(value)) {
-    throw enrolError('invalid_argument', 'device_name must be 1-200 printable characters');
+    throw enrolError('invalid_argument', value === undefined ? '--device-name is required: a 1-200 character name for this machine, shown to the approving owner' : 'device_name must be 1-200 printable characters', { field: 'device_name' });
   }
   return value;
 }
@@ -120,10 +121,7 @@ async function nip98(ctx, { method, url, body, signer, pubkey, label, allow = []
   if (typeof request !== 'function') throw enrolError('invalid_transport', 'request must be a function');
   const response = await readResponse(await request({ method, url, headers, body: payload }));
   if ((response.status >= 200 && response.status < 300) || allow.includes(response.status)) return response;
-  const code = typeof response.body?.code === 'string' ? response.body.code : `http_${response.status}`;
-  const message = typeof response.body?.error === 'string' ? response.body.error
-    : typeof response.body?.message === 'string' ? response.body.message : `${method} agent-devices failed`;
-  throw enrolError(code, message, { status: response.status });
+  throw httpError(response.status, response.body, null, url);
 }
 
 function caller(ctx) {
@@ -144,11 +142,32 @@ function checkDevice(record, ctx, agentNpub) {
   return record;
 }
 
-function parseJsonInput(value, field) {
-  if (value && typeof value === 'object') return value;
-  if (typeof value !== 'string' || !value) throw enrolError('invalid_argument', `${field} is required`);
-  const text = value.startsWith('@') ? readFileSync(value.slice(1), 'utf8') : value;
-  try { return JSON.parse(text); } catch { throw enrolError('invalid_argument', `${field} must be JSON (or @path to a JSON file)`); }
+// The command whose output carries each input: `devices challenge` → {challenge}, `devices prove` → {bundle}.
+const PRODUCER = { challenge: 'challenge', bundle: 'prove' };
+
+/**
+ * Read a JSON input given inline, as @path, or as @- (stdin). The full output of the producing
+ * command is accepted as well as its inner object, so `devices challenge > c.json` then
+ * `devices prove --challenge @c.json` (and likewise `prove` → `register --bundle`) chain directly.
+ */
+function parseJsonInput(value, field, { readStdin = () => readFileSync(0, 'utf8') } = {}) {
+  let parsed = value && typeof value === 'object' ? value : undefined;
+  if (parsed === undefined) {
+    if (typeof value !== 'string' || !value) throw enrolError('invalid_argument', `${field} is required`);
+    const text = value === '@-' ? readStdin() : value.startsWith('@') ? readFileSync(value.slice(1), 'utf8') : value;
+    try { parsed = JSON.parse(text); } catch { throw enrolError('invalid_argument', `${field} must be JSON (inline, @path to a JSON file, or @- for stdin)`); }
+  }
+  return unwrapCommandOutput(parsed, field);
+}
+
+export function unwrapCommandOutput(parsed, field) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.hasOwn(parsed, 'ok')) return parsed;
+  const producer = PRODUCER[field];
+  if (parsed.ok !== true) throw enrolError('invalid_argument', `${field} input is a failed command result (${parsed.error?.code ?? parsed.code ?? 'error'}), not a ${field}`);
+  if (parsed.action !== producer || !parsed[field] || typeof parsed[field] !== 'object') {
+    throw enrolError('invalid_argument', `${field} input is the output of \`devices ${parsed.action ?? '?'}\`; expected the output of \`devices ${producer}\``);
+  }
+  return parsed[field];
 }
 
 function validateChallenge(challenge, ctx, now) {

@@ -1,7 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -10,12 +12,13 @@ import {
 } from '../core/host.mjs';
 import { generateSecret, publicKeyOf, signWithSecret, npubEncode } from '../core/identity.mjs';
 import { RemoteHttp } from '../core/remote-http.mjs';
+import { openStore } from '../core/store.mjs';
 import { buildMessageSignature, sha256Hex, NIP98_KIND } from '../core/remote-nostr.mjs';
 
 const ORIGIN = 'https://nstack.example.test';
-const WS = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
-const CHANNEL = '0617d526-88dc-4dc2-9876-08349ab60eca';
-const THREAD = '76a96978-0c52-496c-b962-5e2b0cccf02c';
+const WS = '20000000-0000-4000-8000-0000000000a1';
+const CHANNEL = '10000000-0000-4000-8000-0000000000c1';
+const THREAD = '30000000-0000-4000-8000-0000000000e1';
 const JOB = '11111111-2222-4333-8444-555555555555';
 
 const agentSecret = generateSecret();
@@ -276,4 +279,152 @@ test('integration with core/remote.mjs: chat send through the bridge, and remote
   assert.equal(await runHost(['chat', 'send', '--body', 'x'], h.io), EXIT.denied);
   assert.equal(JSON.parse(h.out[0]).error.code, 'operation_denied');
   reset();
+});
+
+// ---------------------------------------------------------------------------
+// Local reads inside a host job: query/schema/search over the authenticated agent's
+// own store, limited to the backend and workspace the helper bound to the job.
+// ---------------------------------------------------------------------------
+
+const WS2 = '44000000-0000-4000-8000-0000000000a2';
+const OTHER_ORIGIN = 'https://other-nstack.example.test';
+const otherAgent = publicKeyOf(generateSecret());
+
+function seededHome() {
+  const root = mkdtempSync(join(tmpdir(), 'amb-host-local-'));
+  const mine = openStore({ root, npub: agent.npub });
+  mine.upsert('tasks', [{ id: 't-bound', title: 'zebra bound task', state: 'review' }], { backend: ORIGIN, workspace: WS });
+  mine.upsert('tasks', [{ id: 't-other-ws', title: 'zebra other workspace', state: 'review' }], { backend: ORIGIN, workspace: WS2 });
+  mine.upsert('tasks', [{ id: 't-other-backend', title: 'zebra other backend', state: 'review' }], { backend: OTHER_ORIGIN, workspace: WS });
+  mine.upsert('channels', [{ id: CHANNEL, name: 'zebra channel' }], { backend: ORIGIN, workspace: WS });
+  mine.close();
+  const theirs = openStore({ root, npub: otherAgent.npub });
+  theirs.upsert('tasks', [{ id: 't-other-identity', title: 'zebra other identity', state: 'review' }], { backend: ORIGIN, workspace: WS });
+  theirs.close();
+  return root;
+}
+
+function localIo(root, overrides = {}) {
+  const opened = [];
+  const h = io({
+    openStore: async ({ npub }) => { opened.push(npub); return openStore({ root, npub }); },
+    remote: async () => { throw new Error('local reads must not reach remote()'); },
+    ...overrides,
+  });
+  return { ...h, opened };
+}
+
+test('host local reads: query, schema and search see only the bound backend and workspace of the helper agent', async () => {
+  reset();
+  const root = seededHome();
+  try {
+    let h = localIo(root);
+    assert.equal(await runHost(['query', '--json', 'SELECT id, workspace_id, backend FROM tasks ORDER BY id'], h.io), EXIT.ok, h.err.join('\n'));
+    const result = JSON.parse(h.out[0]);
+    assert.deepEqual(result.rows, [{ id: 't-bound', workspace_id: WS, backend: ORIGIN }]);
+    assert.deepEqual(result.scope, { backend: ORIGIN, workspace_id: WS });
+    assert.deepEqual(h.opened, [agent.npub], 'only the helper-confirmed agent store is opened');
+
+    h = localIo(root);
+    assert.equal(await runHost(['query', 'SELECT kind, id FROM records ORDER BY kind, id'], h.io), EXIT.ok);
+    assert.deepEqual(JSON.parse(h.out[0]).rows, [{ kind: 'channels', id: CHANNEL }, { kind: 'tasks', id: 't-bound' }]);
+
+    h = localIo(root);
+    assert.equal(await runHost(['query', `SELECT count(*) AS n FROM tasks WHERE workspace_id = '${WS2}' OR backend = '${OTHER_ORIGIN}'`], h.io), EXIT.ok);
+    assert.deepEqual(JSON.parse(h.out[0]).rows, [{ n: 0 }], 'other partitions are not visible even when asked for');
+
+    h = localIo(root);
+    assert.equal(await runHost(['search', 'zebra'], h.io), EXIT.ok);
+    const found = JSON.parse(h.out[0]);
+    assert.deepEqual(found.results.map(r => r.id).sort(), [CHANNEL, 't-bound']);
+    assert.ok(found.results.every(r => r.backend === ORIGIN && r.workspace_id === WS));
+
+    h = localIo(root);
+    assert.equal(await runHost(['schema', 'tasks'], h.io), EXIT.ok);
+    assert.equal(JSON.parse(h.out[0]).name, 'tasks');
+
+    h = localIo(root);
+    assert.equal(await runHost(['query', '--workspace', WS, '--backend', `${ORIGIN}/`, 'SELECT id FROM tasks'], h.io), EXIT.ok, 'the bound workspace may be named');
+    assert.deepEqual(seen.map(r => r.op).filter(op => op !== 'hello'), [], 'local reads never ask the helper to sign');
+  } finally { rmSync(root, { recursive: true, force: true }); reset(); }
+});
+
+test('host local reads refuse other workspaces, backends, identities, schema escapes and writes', async () => {
+  reset();
+  const root = seededHome();
+  try {
+    const refused = async (args, exit, code, overrides) => {
+      const h = localIo(root, overrides);
+      assert.equal(await runHost(args, h.io), exit, `${args.join(' ')}: ${h.err.join('\n')}`);
+      assert.equal(JSON.parse(h.err.at(-1)).code, code, args.join(' '));
+      assert.deepEqual(h.out, []);
+      return h;
+    };
+    await refused(['query', '--workspace', WS2, 'SELECT id FROM tasks'], EXIT.denied, 'workspace_denied');
+    await refused(['search', `--workspace=${WS2}`, 'zebra'], EXIT.denied, 'workspace_denied');
+    await refused(['schema', '--backend', OTHER_ORIGIN], EXIT.denied, 'origin_denied');
+    await refused(['query', 'SELECT id FROM main.tasks'], EXIT.denied, 'scope_violation');
+    await refused(['query', 'SELECT id FROM "MAIN" . "tasks"'], EXIT.denied, 'scope_violation');
+    await refused(['query', 'SELECT * FROM _amb_records'], EXIT.error, 'read_only_violation');
+    await refused(['query', "DELETE FROM tasks WHERE id = 't-bound'"], EXIT.error, 'read_only_violation');
+    await refused(['query', "SELECT 1; UPDATE tasks SET title = 'x'"], EXIT.error, 'read_only_violation');
+    await refused(['query', '--as', otherAgent.npub, 'SELECT id FROM tasks'], EXIT.unavailable, 'host_bridge_only');
+    await refused(['query', '--sql-file', 'x'], EXIT.usage, 'usage');
+
+    // Unbound job: no backend/workspace, so no local state at all.
+    handlers.hello = () => hello({ context: { job_id: JOB, job_kind: 'local' } });
+    const unbound = await refused(['query', 'SELECT id FROM tasks'], EXIT.denied, 'no_workspace_binding');
+    assert.deepEqual(unbound.opened, [agent.npub]);
+    // Helper reports a different agent than the launch environment: nothing is opened.
+    handlers.hello = () => hello({ agent: { npub: otherAgent.npub } });
+    const mismatch = await refused(['query', 'SELECT id FROM tasks'], EXIT.unavailable, 'bridge_protocol');
+    assert.deepEqual(mismatch.opened, []);
+    // Wrong session token: unauthenticated before any store is opened.
+    handlers = {};
+    const badToken = await refused(['query', 'SELECT id FROM tasks'], EXIT.unavailable, 'unauthenticated',
+      { env: env({ AMBULANDO_HOST_SESSION: randomBytes(32).toString('base64url') }) });
+    assert.deepEqual(badToken.opened, []);
+
+    const check = openStore({ root, npub: agent.npub });
+    try {
+      assert.equal(check.query('SELECT count(*) AS n FROM tasks').rows[0].n, 3, 'no write reached the store');
+      assert.equal(check.query("SELECT title FROM tasks WHERE id = 't-bound'").rows[0].title, 'zebra bound task');
+    } finally { check.close(); }
+    assert.deepEqual(seen.map(r => r.op).filter(op => op !== 'hello'), []);
+  } finally { rmSync(root, { recursive: true, force: true }); reset(); }
+});
+
+test('host local reads through the real router and bin: AMBULANDO_HOME store, simulated helper, scoped results', async () => {
+  reset();
+  const root = seededHome();
+  const bin = fileURLToPath(new URL('../bin/ambulando.mjs', import.meta.url));
+  const run = args => new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [bin, ...args], {
+      env: { PATH: process.env.PATH, HOME: root, AMBULANDO_HOME: root, ...env() },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', c => { stdout += c; });
+    child.stderr.on('data', c => { stderr += c; });
+    child.on('error', reject);
+    child.on('close', code => resolvePromise({ code, stdout, stderr }));
+  });
+  try {
+    let r = await run(['query', '--json', 'SELECT id FROM tasks ORDER BY id']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).rows, [{ id: 't-bound' }]);
+    r = await run(['search', 'zebra']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).results.map(x => x.id).sort(), [CHANNEL, 't-bound']);
+    r = await run(['query', '--workspace', WS2, 'SELECT id FROM tasks']);
+    assert.equal(r.code, EXIT.denied);
+    assert.equal(JSON.parse(r.stderr.trim().split('\n').at(-1)).code, 'workspace_denied');
+    r = await run(['query', '--as', otherAgent.npub, 'SELECT id FROM tasks']);
+    assert.equal(r.code, EXIT.unavailable);
+    assert.equal(JSON.parse(r.stderr.trim().split('\n').at(-1)).code, 'host_bridge_only');
+    r = await run(['identities', 'list']);
+    assert.equal(r.code, EXIT.unavailable, 'other local identity commands stay disabled');
+    assert.deepEqual(seen.map(x => x.op).filter(op => op !== 'hello'), [], 'no signing was requested');
+    assert.ok(!existsSync(join(root, 'identities', agent.npub, 'vault')), 'no local key material was created');
+  } finally { rmSync(root, { recursive: true, force: true }); reset(); }
 });

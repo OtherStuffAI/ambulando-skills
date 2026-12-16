@@ -1,4 +1,4 @@
-// Ambulando Core: identity, vault, host signer, local service, sessions and runtime.
+// Ambulando Core: identity, vault, local service, sessions and runtime.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, existsSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,6 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateSecret, normalizePublicKey, npubDecode, npubEncode, parseSecret, publicKeyOf, signWithSecret, toHex, verifyEvent } from '../core/identity.mjs';
 import { deviceInfo, enrollAgent, ensureDevice, openAgent, listAgents } from '../core/identity-vault.mjs';
-import { hostSigner } from '../core/identity-host.mjs';
 import { ping, remoteSigner, remoteStore, request, startService, stopService } from '../core/service.mjs';
 import { resolveRouting, updateSession } from '../core/service-sessions.mjs';
 import { layout } from '../core/service-paths.mjs';
@@ -160,33 +159,28 @@ test('service: a second instance for the same home is refused', async () => {
   } finally { await service.shutdown('test'); }
 });
 
-test('host signer: native contract signs without key export and is verified', async () => {
+test('retired generic host signer: AMBULANDO_HOST_SIGNER fails closed and is never used to sign', async () => {
   const home = tempHome();
   const secret = generateSecret();
   const { npub } = publicKeyOf(secret);
   const socket = join(home, 'host.sock');
-  let tamper = false;
-  const server = createServer(sock => {
-    sock.setEncoding('utf8');
-    let buf = '';
-    sock.on('data', chunk => {
-      buf += chunk;
-      const i = buf.indexOf('\n'); if (i < 0) return;
-      const req = JSON.parse(buf.slice(0, i));
-      const result = req.method === 'getPublicKey' ? { pubkey: publicKeyOf(secret).pubkey }
-        : { event: signWithSecret({ ...req.params.event, content: tamper ? 'changed' : req.params.event.content }, secret) };
-      sock.end(`${JSON.stringify({ id: req.id, result })}\n`);
-    });
-  });
+  const requests = [];
+  // A socket that would sign anything: the CLI must never connect to it.
+  const server = createServer(sock => { requests.push('connect'); sock.end(); });
   await new Promise(r => server.listen(socket, r));
   try {
-    const signer = await hostSigner({ AMBULANDO_HOST_SIGNER: socket, AMBULANDO_HOST_NPUB: npub });
-    const event = await signer.signEvent({ kind: 1, content: 'hi', tags: [] });
-    assert.equal(verifyEvent(event), true);
-    tamper = true;
-    await assert.rejects(signer.signEvent({ kind: 1, content: 'hi', tags: [] }), /altered/);
-    await assert.rejects(hostSigner({ AMBULANDO_HOST_SIGNER: socket, AMBULANDO_HOST_NPUB: publicKeyOf(generateSecret()).npub }), /does not match/);
-  } finally { server.close(); }
+    assert.equal(cli(home, ['init', '--generate']).code, 0);
+    const env = { AMBULANDO_HOST_SIGNER: socket, AMBULANDO_HOST_NPUB: npub };
+    for (const args of [['whoami'], ['init', '--host'], ['tasks', 'list', '--channel', '22222222-3333-4444-8555-666666666666']]) {
+      const r = cli(home, args, { env });
+      assert.equal(r.code, 2, `${args.join(' ')}: ${r.stderr}`);
+      assert.match(r.stderr, /host_signer_retired/);
+    }
+    assert.deepEqual(requests, []);
+    assert.equal(existsSync(join(ROOT, 'core', 'identity-host.mjs')), false, 'the generic host signer module is removed');
+    // Without the variable the vault identity works; --host is no longer an init mode.
+    assert.equal(cli(home, ['whoami']).code, 0);
+  } finally { server.close(); await stopService(home).catch(() => {}); }
 });
 
 test('sessions: explicit flags win, session fills gaps, no session inherits nothing', () => {
@@ -278,7 +272,7 @@ test('runtime: host bridge fails closed and never uses an enrolled key', () => {
 
 test('runtime: devices subcommands use enrol with the agent and device signers', async () => {
   const home = tempHome();
-  const workspace = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
+  const workspace = '20000000-0000-4000-8000-0000000000a1';
   const seen = [];
   const server = createHttpServer((req, res) => {
     const auth = JSON.parse(Buffer.from(String(req.headers.authorization).replace(/^Nostr /, ''), 'base64').toString());
@@ -304,8 +298,11 @@ test('runtime: devices subcommands use enrol with the agent and device signers',
     // Owner actions are signed by the agent itself; there is no escalation to an owner/broker signer.
     const challenge = await cliAsync(home, ['devices', 'challenge', '--as', init.json.npub],
       { env: { WINGMAN_CAPABILITY: 'cap', WINGMAN_BROKER_URL: 'http://127.0.0.1:1' } });
-    assert.equal(challenge.code, 1);
-    assert.equal(JSON.parse(challenge.stderr).code, 'forbidden');
+    assert.equal(challenge.code, 77, 'an NStack 403 is a refusal (exit 77)');
+    const refusal = JSON.parse(challenge.stderr);
+    assert.equal(refusal.code, 'forbidden');
+    assert.equal(refusal.error, 'workspace.manage required', 'NStack text is kept');
+    assert.equal(refusal.status, 403);
   } finally {
     server.close();
     await stopService(home).catch(() => {});
@@ -320,9 +317,9 @@ test('runtime: devices subcommands use enrol with the agent and device signers',
 
 test('runtime: sessions share one synced SQL store while keeping separate context (foreground and background sync)', async () => {
   const home = tempHome();
-  const WS = '2e5caefd-dd65-45d2-b747-ee874e8e5fc9';
-  const CH1 = '0617d526-88dc-4dc2-9876-08349ab60eca', CH2 = '76d518f7-c477-4374-bf74-5d36fda570ed';
-  const T1 = '76a96978-0c52-496c-b962-5e2b0cccf02c';
+  const WS = '20000000-0000-4000-8000-0000000000a1';
+  const CH1 = '10000000-0000-4000-8000-0000000000c1', CH2 = '40000000-0000-4000-8000-0000000000c2';
+  const T1 = '30000000-0000-4000-8000-0000000000e1';
   const secret = generateSecret();
   const { pubkey } = publicKeyOf(secret);
   const P = `/api/v4/flightdeck-pg/workspaces/${WS}/record-sync`;
@@ -341,6 +338,7 @@ test('runtime: sessions share one synced SQL store while keeping separate contex
       return { body: { client_id: params.id, checkpoint_cursor: body.cursor, checkpoint_revision: String(next) } };
     },
     [`GET ${P}`]: ({ query }) => ({ body: { protocol_version: 2, client_id: query.client_id, checkpoint_revision: String(clients.get(query.client_id)), actors: [], partitions_complete: [], ...pages[query.cursor] } }),
+    [`GET /api/v4/flightdeck-pg/workspaces/${WS}/search`]: () => ({ body: { results: [{ id: 'remote-hit' }] } }),
   }, { pubkeyHex: pubkey });
   try {
     const init = cli(home, ['init', '--secret-stdin', '--backend', fake.backend, '--workspace', WS], { input: toHex(secret) });
@@ -364,7 +362,14 @@ test('runtime: sessions share one synced SQL store while keeping separate contex
     assert.deepEqual(qb.json.rows, qa.json.rows);
     const search = await cliAsync(home, ['search', 'hello'], inB);
     assert.equal(search.code, 0, search.stderr);
-    assert.ok(search.json.some(hit => hit.id === 'm1'));
+    assert.equal(search.json.source, 'local');
+    assert.ok(search.json.results.some(hit => hit.id === 'm1'));
+    // `search --q` is the NStack search, not shadowed by the local index.
+    const remoteSearch = await cliAsync(home, ['search', '--q', 'hello'], inB);
+    assert.equal(remoteSearch.code, 0, remoteSearch.stderr + remoteSearch.stdout);
+    assert.equal(remoteSearch.json.command, 'search');
+    assert.deepEqual(remoteSearch.json.results, [{ id: 'remote-hit' }]);
+    assert.equal(fake.requests.filter(r => r.path.endsWith('/search')).at(-1).query.q, 'hello');
     const status = await cliAsync(home, ['sync', 'status'], inB);
     assert.equal(status.code, 0, status.stderr + status.stdout);
     assert.notEqual(await cliAsync(home, ['query', "UPDATE tasks SET title = 'x'"], inA).then(r => r.code), 0, 'SQL is read-only');

@@ -703,7 +703,7 @@ export function routinesHelp(prog = 'ambulando-cli') {
     '',
     'Authoring & editing:',
     '  - Pass --file <path> (or "-" for stdin) or --draft-json / --patch-json for full multi-step DAGs.',
-    '  - Or use --name --summary --device --agent --prompt [--time 06:00 --timezone Australia/Perth] for a single-agent routine.',
+    '  - Or use --name --summary --device --agent --prompt [--time 06:00 --timezone UTC] for a single-agent routine.',
     '  - `create` proposes an immutable edition by default (use --draft for an unproposed draft).',
     '  - `edit <routine-id>` reads the current version, preserves unknown config_json fields and extra triggers,',
     '    increments version_no, and creates a fresh unapproved version (never bypasses human approval).',

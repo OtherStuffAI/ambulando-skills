@@ -95,17 +95,46 @@ export class RemoteHttp {
     } catch {
       if (response.ok) throw remoteError('invalid_response', 'NStack returned non-JSON content', { status: response.status, url });
     }
-    if (!response.ok) {
-      const code = typeof payload?.code === 'string' ? payload.code : typeof payload?.error === 'string' && /^[a-z0-9_]{1,128}$/.test(payload.error) ? payload.error : `http_${response.status}`;
-      throw remoteError(code, typeof payload?.error === 'string' ? payload.error : `NStack request failed with ${response.status}`, {
-        status: response.status,
-        url,
-        ...(payload?.errors ? { errors: payload.errors } : {}),
-        ...(payload?.reset ? { reset: payload.reset } : {}),
-      });
-    }
+    if (!response.ok) throw httpError(response.status, payload, text, url);
     return payload;
   }
+}
+
+const CODE = /^[a-z0-9_]{1,128}$/;
+// Envelope fields already surfaced as code/message/status, or routing noise; everything else is detail.
+const ENVELOPE = new Set(['code', 'error', 'message', 'status', 'identity', 'errors', 'reset', 'protocol_version']);
+const MAX_DETAIL_BYTES = 16 * 1024;
+
+/**
+ * Map a Tower error body to an error. Tower uses two shapes: `{error: <message>, code, status, ...}`
+ * (jsonError) and `{code, message, ...detail}` (e.g. 409 document_recovery_created with current_head
+ * and recovery). Keep NStack's own code and text, and conflict detail such as the current head.
+ */
+export function httpError(status, payload, text, url) {
+  const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null;
+  const code = typeof body?.code === 'string' && CODE.test(body.code) ? body.code
+    : typeof body?.error === 'string' && CODE.test(body.error) ? body.error : `http_${status}`;
+  const message = [body?.message, body?.error].find((m) => typeof m === 'string' && m.trim() && m !== code)
+    ?? (body ? null : (typeof text === 'string' && text.trim() ? text.trim().slice(0, 300) : null))
+    ?? (typeof body?.error === 'string' ? body.error : null)
+    ?? `NStack request failed with ${status}`;
+  let details = null;
+  if (body) {
+    // Tower's validationError nests field errors under `details`; flatten one level.
+    const nested = body.details && typeof body.details === 'object' && !Array.isArray(body.details) ? body.details : {};
+    const rest = { ...Object.fromEntries(Object.entries(body).filter(([k]) => !ENVELOPE.has(k) && k !== 'details')), ...nested };
+    if (Object.keys(rest).length) {
+      const encoded = JSON.stringify(rest);
+      details = encoded.length <= MAX_DETAIL_BYTES ? rest : { truncated: true, keys: Object.keys(rest) };
+    }
+  }
+  return remoteError(code, message, {
+    status, url,
+    ...(status === 409 ? { conflict: true } : {}),
+    ...(body?.errors ? { errors: body.errors } : {}),
+    ...(body?.reset ? { reset: body.reset } : {}),
+    ...(details ? { details } : {}),
+  });
 }
 
 async function readBounded(response, limit) {

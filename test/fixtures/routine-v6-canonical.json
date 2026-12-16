@@ -4,15 +4,15 @@
   "channel_id": "00000000-0000-4000-8000-000000000001",
   "assigned_device_id": "00000000-0000-4000-8000-000000000002",
   "agents": {
-    "socrates": "npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d",
-    "rick": "npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd",
-    "brick": "npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266",
-    "ada": "npub1ujfahuwppkq0xkq7fyzfxzc5qnxxcyuspms8tpr5l222h6xye5fsccv64k"
+    "reviewer": "npub15xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xssep7wk8",
+    "briefer": "npub152329g4z52329g4z52329g4z52329g4z52329g4z52329g4z523q5hefr0",
+    "risk_check": "npub15w368gar5w368gar5w368gar5w368gar5w368gar5w368gar5w3s39qn4d",
+    "synthesis": "npub15jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jjqqfwd32"
   },
   "simple_daily_v1": {
     "mention": "@[Daily repo review](mention:routine:11111111-1111-4111-8111-111111111111)",
-    "definition_sha256": "7c54931f60d4fd474cfa90f3037161971babe0919c10fa5d64fe42437db20fc7",
-    "permissions_sha256": "d349cfc30929e1987b1da60787b385188381fd7538cf589b97ffe8a4cf52453e",
+    "definition_sha256": "3f63ca1ca6e95abe08454ab7bb18f082c3637abeb671b438060b191542c937b7",
+    "permissions_sha256": "760476ee7151c0715d2083f06e11576f8d605ed6f4e22ac969c58cc8965a336c",
     "payload": {
       "routine_id": "11111111-1111-4111-8111-111111111111",
       "version_id": "22222222-2222-4222-8222-222222222222",
@@ -27,12 +27,12 @@
       "missed_schedule": "catch_up_once",
       "steps": [
         {
-          "step_key": "socrates",
-          "title": "Socrates repo review",
+          "step_key": "reviewer",
+          "title": "Repository review",
           "kind": "agent",
           "depends_on": [],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d\",\"inputs\":{},\"prompt\":\"Review activity across all repositories in ~/code since yesterday.\"}",
+          "config_json": "{\"agent\":\"npub15xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xssep7wk8\",\"inputs\":{},\"prompt\":\"Review activity across all repositories in ~/code since yesterday.\"}",
           "function_source": ""
         }
       ],
@@ -45,36 +45,36 @@
         {
           "trigger_key": "schedule",
           "kind": "schedule",
-          "config_json": "{\"hour\":6,\"minute\":0,\"missed\":\"catch_up_once\",\"runs\":1,\"timezone\":\"Australia/Perth\",\"weekdays\":[1,2,3,4,5,6,7]}"
+          "config_json": "{\"hour\":6,\"minute\":0,\"missed\":\"catch_up_once\",\"runs\":1,\"timezone\":\"UTC\",\"weekdays\":[1,2,3,4,5,6,7]}"
         }
       ]
     }
   },
   "branch_join_v1": {
     "mention": "@[Daily repo review and risk briefing](mention:routine:33333333-3333-4333-8333-333333333333)",
-    "definition_sha256": "d357ef31782ed0c23322bfcc0f6796c86212c4feba993be0e56dc35a75859364",
-    "permissions_sha256": "4f8e57c2d9b9fe9c0924d1b710ec179cf5e89d7fc734b4dafbe975452f6bfdbe",
+    "definition_sha256": "98959c4dc57654b4ee8c2e59ccc5b5afbb10a10fe9edcb91eba4410629ef87e7",
+    "permissions_sha256": "4e16c1a25f0fe70024d66a033b5677a7f6bf9650e894cbf0fdeaee9038383701",
     "waves": [
       {
         "wave": 1,
         "parallel": false,
         "steps": [
-          "socrates"
+          "reviewer"
         ]
       },
       {
         "wave": 2,
         "parallel": true,
         "steps": [
-          "rick",
-          "brick"
+          "briefer",
+          "risk_check"
         ]
       },
       {
         "wave": 3,
         "parallel": false,
         "steps": [
-          "ada"
+          "synthesis"
         ]
       }
     ],
@@ -84,54 +84,54 @@
       "version_no": 1,
       "assigned_device_id": "00000000-0000-4000-8000-000000000002",
       "name": "Daily repo review and risk briefing",
-      "summary": "Socrates reviews repos, Rick and Brick analyse in parallel, Ada joins both replies.",
+      "summary": "A reviewer checks repos, a briefer and a risk checker analyse in parallel, and a synthesis step joins both replies.",
       "inputs_json": "[]",
-      "outputs_json": "{\"final_briefing\":\"ada.result\"}",
+      "outputs_json": "{\"final_briefing\":\"synthesis.result\"}",
       "permissions": [],
       "max_concurrent_runs": 1,
       "missed_schedule": "catch_up_once",
       "steps": [
         {
-          "step_key": "socrates",
-          "title": "Socrates repo review",
+          "step_key": "reviewer",
+          "title": "Repository review",
           "kind": "agent",
           "depends_on": [],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d\",\"inputs\":{},\"prompt\":\"Review activity across all repositories in ~/code since yesterday.\",\"x_preserved_hint\":{\"collapsed\":false,\"version\":1}}",
+          "config_json": "{\"agent\":\"npub15xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xssep7wk8\",\"inputs\":{},\"prompt\":\"Review activity across all repositories in ~/code since yesterday.\",\"x_preserved_hint\":{\"collapsed\":false,\"version\":1}}",
           "function_source": ""
         },
         {
-          "step_key": "rick",
-          "title": "Rick morning briefing",
+          "step_key": "briefer",
+          "title": "Morning briefing",
           "kind": "agent",
           "depends_on": [
-            "socrates"
+            "reviewer"
           ],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd\",\"inputs\":{\"repo_review\":\"socrates.result\"},\"prompt\":\"Write a three-line morning briefing for the team.\"}",
+          "config_json": "{\"agent\":\"npub152329g4z52329g4z52329g4z52329g4z52329g4z52329g4z523q5hefr0\",\"inputs\":{\"repo_review\":\"reviewer.result\"},\"prompt\":\"Write a three-line morning briefing for the team.\"}",
           "function_source": ""
         },
         {
-          "step_key": "brick",
-          "title": "Brick release risk review",
+          "step_key": "risk_check",
+          "title": "Release risk review",
           "kind": "agent",
           "depends_on": [
-            "socrates"
+            "reviewer"
           ],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266\",\"inputs\":{\"repo_review\":\"socrates.result\"},\"prompt\":\"Identify release risks and suggest one next check.\"}",
+          "config_json": "{\"agent\":\"npub15w368gar5w368gar5w368gar5w368gar5w368gar5w368gar5w3s39qn4d\",\"inputs\":{\"repo_review\":\"reviewer.result\"},\"prompt\":\"Identify release risks and suggest one next check.\"}",
           "function_source": ""
         },
         {
-          "step_key": "ada",
-          "title": "Ada combined synthesis",
+          "step_key": "synthesis",
+          "title": "Combined synthesis",
           "kind": "agent",
           "depends_on": [
-            "rick",
-            "brick"
+            "briefer",
+            "risk_check"
           ],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub1ujfahuwppkq0xkq7fyzfxzc5qnxxcyuspms8tpr5l222h6xye5fsccv64k\",\"inputs\":{\"briefing\":\"rick.result\",\"risks\":\"brick.result\"},\"prompt\":\"Combine the briefing and risk review into one concise action note.\"}",
+          "config_json": "{\"agent\":\"npub15jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jjqqfwd32\",\"inputs\":{\"briefing\":\"briefer.result\",\"risks\":\"risk_check.result\"},\"prompt\":\"Combine the briefing and risk review into one concise action note.\"}",
           "function_source": ""
         }
       ],
@@ -144,7 +144,7 @@
         {
           "trigger_key": "schedule",
           "kind": "schedule",
-          "config_json": "{\"hour\":6,\"minute\":0,\"missed\":\"catch_up_once\",\"runs\":1,\"timezone\":\"Australia/Perth\",\"weekdays\":[1,2,3,4,5,6,7],\"x_preserved_schedule_tag\":\"morning-window\"}"
+          "config_json": "{\"hour\":6,\"minute\":0,\"missed\":\"catch_up_once\",\"runs\":1,\"timezone\":\"UTC\",\"weekdays\":[1,2,3,4,5,6,7],\"x_preserved_schedule_tag\":\"morning-window\"}"
         }
       ]
     }
@@ -152,8 +152,8 @@
   "branch_join_edited_v2": {
     "mention": "@[Daily repo review and risk briefing](mention:routine:33333333-3333-4333-8333-333333333333)",
     "supersedes_version_id": "44444444-4444-4444-8444-444444444444",
-    "definition_sha256": "6174288840dc018e054cc721ac5cb8dc0c7576a7931eea32759c47f59e22f9dd",
-    "permissions_sha256": "4f8e57c2d9b9fe9c0924d1b710ec179cf5e89d7fc734b4dafbe975452f6bfdbe",
+    "definition_sha256": "75693ad11e02f0d91efb1fc03176d4f427c654336c83b29ebd7f3cfafa744c13",
+    "permissions_sha256": "4e16c1a25f0fe70024d66a033b5677a7f6bf9650e894cbf0fdeaee9038383701",
     "payload": {
       "routine_id": "33333333-3333-4333-8333-333333333333",
       "version_id": "55555555-5555-4555-8555-555555555555",
@@ -162,52 +162,52 @@
       "name": "Daily repo review and risk briefing",
       "summary": "Updated summary after UI or CLI edit.",
       "inputs_json": "[]",
-      "outputs_json": "{\"final_briefing\":\"ada.result\"}",
+      "outputs_json": "{\"final_briefing\":\"synthesis.result\"}",
       "permissions": [],
       "max_concurrent_runs": 1,
       "missed_schedule": "catch_up_once",
       "steps": [
         {
-          "step_key": "socrates",
-          "title": "Socrates repo review",
+          "step_key": "reviewer",
+          "title": "Repository review",
           "kind": "agent",
           "depends_on": [],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d\",\"inputs\":{},\"prompt\":\"Review activity across ~/code and highlight blocked releases.\",\"x_preserved_hint\":{\"collapsed\":false,\"version\":1}}",
+          "config_json": "{\"agent\":\"npub15xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xs6rgdp5xssep7wk8\",\"inputs\":{},\"prompt\":\"Review activity across ~/code and highlight blocked releases.\",\"x_preserved_hint\":{\"collapsed\":false,\"version\":1}}",
           "function_source": ""
         },
         {
-          "step_key": "rick",
-          "title": "Rick morning briefing",
+          "step_key": "briefer",
+          "title": "Morning briefing",
           "kind": "agent",
           "depends_on": [
-            "socrates"
+            "reviewer"
           ],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd\",\"inputs\":{\"repo_review\":\"socrates.result\"},\"prompt\":\"Write a three-line morning briefing for the team.\"}",
+          "config_json": "{\"agent\":\"npub152329g4z52329g4z52329g4z52329g4z52329g4z52329g4z523q5hefr0\",\"inputs\":{\"repo_review\":\"reviewer.result\"},\"prompt\":\"Write a three-line morning briefing for the team.\"}",
           "function_source": ""
         },
         {
-          "step_key": "brick",
-          "title": "Brick release risk review",
+          "step_key": "risk_check",
+          "title": "Release risk review",
           "kind": "agent",
           "depends_on": [
-            "socrates"
+            "reviewer"
           ],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266\",\"inputs\":{\"repo_review\":\"socrates.result\"},\"prompt\":\"Identify release risks and suggest one next check.\"}",
+          "config_json": "{\"agent\":\"npub15w368gar5w368gar5w368gar5w368gar5w368gar5w368gar5w3s39qn4d\",\"inputs\":{\"repo_review\":\"reviewer.result\"},\"prompt\":\"Identify release risks and suggest one next check.\"}",
           "function_source": ""
         },
         {
-          "step_key": "ada",
-          "title": "Ada combined synthesis",
+          "step_key": "synthesis",
+          "title": "Combined synthesis",
           "kind": "agent",
           "depends_on": [
-            "rick",
-            "brick"
+            "briefer",
+            "risk_check"
           ],
           "permissions": [],
-          "config_json": "{\"agent\":\"npub1ujfahuwppkq0xkq7fyzfxzc5qnxxcyuspms8tpr5l222h6xye5fsccv64k\",\"inputs\":{\"briefing\":\"rick.result\",\"risks\":\"brick.result\"},\"prompt\":\"Combine the briefing and risk review into one concise action note.\"}",
+          "config_json": "{\"agent\":\"npub15jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jj2ff9y5jjqqfwd32\",\"inputs\":{\"briefing\":\"briefer.result\",\"risks\":\"risk_check.result\"},\"prompt\":\"Combine the briefing and risk review into one concise action note.\"}",
           "function_source": ""
         }
       ],
@@ -220,7 +220,7 @@
         {
           "trigger_key": "schedule",
           "kind": "schedule",
-          "config_json": "{\"hour\":6,\"minute\":0,\"missed\":\"catch_up_once\",\"runs\":1,\"timezone\":\"Australia/Perth\",\"weekdays\":[1,2,3,4,5,6,7],\"x_preserved_schedule_tag\":\"morning-window\"}"
+          "config_json": "{\"hour\":6,\"minute\":0,\"missed\":\"catch_up_once\",\"runs\":1,\"timezone\":\"UTC\",\"weekdays\":[1,2,3,4,5,6,7],\"x_preserved_schedule_tag\":\"morning-window\"}"
         }
       ]
     }
