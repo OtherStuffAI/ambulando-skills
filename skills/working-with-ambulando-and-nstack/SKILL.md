@@ -9,34 +9,36 @@ Load this skill as Step 1 before acting on an Ambulando/NStack request. Read the
 
 ## Resolve context and discover operations
 
-Run `ambulando --help`, `ambulando flightdeck --help`, then `ambulando flightdeck context --json`. In an Autopilot checkout, `bun clis/ambulando.ts` uses the same commands. Check your installation with `ambulando skills check --target <harness>`.
+Run `ambulando-cli --help`, then `ambulando-cli context --json`. `ambulando-cli commands --json` lists every supported command and its handler; `ambulando-cli capabilities --json` reports whether the Core runtime and the Bun-backed Flight Deck bundle are available. The `ambulando` executable is the same CLI. Older installs and Autopilot checkouts expose the same operations only under the `flightdeck` prefix (`ambulando flightdeck <command>`, `bun clis/ambulando.ts flightdeck <command>`); use that prefix when `commands --json` is missing. Check your installation with `ambulando-cli skills check --target <harness>`.
+
+Identity and routing follow a fixed precedence: a Mac host bridge job (`AMBULANDO_HOST_BRIDGE`), then a managed Autopilot session (`WINGMAN_CAPABILITY`), then a standalone identity enrolled under `AMBULANDO_HOME` (default `~/.ambulando`). In a managed session `context`, `status` and `whoami` always answer from the dispatch and broker, and record commands run the Bun-backed bundled client; pass `--as <npub>` only when the brief names a standalone identity. Standalone `status` reports each identity's sync freshness; treat `stale` or `never_synced` local reads as possibly outdated and re-read from NStack before acting on them.
 
 Read the returned workspace, scope, channel, thread and task routing. A bound managed session uses its existing broker capability; authorization and record access remain with NStack. Missing context is a concrete setup error: report the missing field rather than inventing IDs, using old localhost helpers, or requesting private keys.
 
-Inside the current workspace, use `flightdeck scopes list`, then `flightdeck channels list --scope <scope-id>`; use `--workspace <workspace-id>` when explicit routing is needed. A denied global `workspaces list` does not imply channel access is denied. Use `threads list`, `thread read`, `tasks list`, `docs list` and `files list` with the appropriate channel. Inspect completeness/cursors and read every source page before claiming a full discussion or absence.
+Inside the current workspace, use `ambulando-cli scopes list`, then `ambulando-cli channels list --scope <scope-id>`; use `--workspace <workspace-id>` when explicit routing is needed. A denied global `workspaces list` does not imply channel access is denied. Use `threads list`, `thread read`, `tasks list`, `docs list` and `files list` with the appropriate channel. Inspect completeness/cursors and read every source page before claiming a full discussion or absence.
 
-A native chat reference containing `channel-id#message-id` identifies a message, not a thread. Use `flightdeck message show <message-id>` to resolve its canonical channel/thread before reading the full thread. Keep source IDs distinct from destination IDs.
+A native chat reference containing `channel-id#message-id` identifies a message, not a thread. Use `ambulando-cli message show <message-id>` to resolve its canonical channel/thread before reading the full thread. Keep source IDs distinct from destination IDs.
 
 ## Read attachments and pictures
 
 Read the authoritative source discussion and its attachment metadata. Download a message attachment with:
 
 ```sh
-ambulando flightdeck attachment download <storage-object-id> --message <source-message-id> --workspace <workspace-id> --out <new-local-path> --json
+ambulando-cli attachment download <storage-object-id> --message <source-message-id> --workspace <workspace-id> --out <new-local-path> --json
 ```
 
-The CLI verifies attachment membership and uses authenticated storage; it refuses to overwrite a file. Inspect the saved image with your harness’s image reader; a filename or storage URL alone is not vision input. For channel Files use `flightdeck file download <file-id> --out <new-local-path>`. Downloading private bytes does not publish them. Keep private scratch outputs in approved ignored storage and clean disposable copies after use.
+The CLI verifies attachment membership and uses authenticated storage; it refuses to overwrite a file. Inspect the saved image with your harness’s image reader; a filename or storage URL alone is not vision input. For channel Files use `ambulando-cli file download <file-id> --out <new-local-path>`. Downloading private bytes does not publish them. Keep private scratch outputs in approved ignored storage and clean disposable copies after use.
 
 ## Act through the owning workflow
 
-- Chat/task work, comments, supervised implementation and same-thread reporting: load `flight-deck-workflow` and its relevant references.
+- Chat/task work, comments, Routines authoring/editing, supervised implementation and same-thread reporting: load `flight-deck-workflow` and its relevant references (`references/routines-authoring.md` for Routines).
 - Channel Docs, whiteboards, HTML or System Flows: load `ambulando-artefacts` before saving. Preserve record identity, editing base, revision and access; read back the accepted save.
 - Explicit canvas layout or native naplet references: load `ambulando-canvas`.
 - Scope component/reference discovery or edits: load `context-exploration`.
 - Active Autopilot queue or manager/worker communication: load `wingman-sessions`; consume only your exact incorporated revisions and retain unfinished obligations.
 - Platform implementation: load `wingman-be-free-platform`; independent NStack integrations follow their repository's `building-with-nstack` guidance.
 
-Keep the user’s authorized destination and execution scope. Return channel artefacts as `@[Title](mention:file:<verified-file-id>)` and ordinary Docs as `@[Title](mention:doc:<verified-doc-id>)`, with saved revision/access mode. Service URLs are for API/provenance or explicitly requested browser sharing.
+Keep the user’s authorized destination and execution scope. Return channel artefacts as `@[Title](mention:file:<verified-file-id>)`, ordinary Docs as `@[Title](mention:doc:<verified-doc-id>)`, and Routines as `@[Routine Name](mention:routine:<verified-routine-id>)`, with saved revision/version and access or approval state. Service URLs are for API/provenance or explicitly requested browser sharing.
 
 ## Errors and credential boundaries
 

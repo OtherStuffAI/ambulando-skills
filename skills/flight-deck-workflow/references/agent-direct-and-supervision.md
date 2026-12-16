@@ -8,8 +8,7 @@ Use this reference for Agent Direct chat, task-backed implementation, session-to
 2. Fetch the complete current thread from Tower before deciding what to do:
 
 ```bash
-cd "${AUTOPILOT_REPO:-$HOME/code/wm/autopilot}"
-bun clis/wingman.ts flightdeck thread read <thread-id> \
+ambulando-cli thread read <thread-id> \
   --workspace <workspace-id> --channel <channel-id> --json
 ```
 
@@ -23,7 +22,15 @@ bun clis/wingman.ts flightdeck thread read <thread-id> \
 
 Create or update a Flight Deck task before starting substantial code, docs, migrations, configuration, generated artifacts, or other durable implementation.
 
-Use `bun clis/wingman.ts flightdeck ...` only for operations exposed by the live CLI. Task creation is not currently exposed. Use an existing local NIP-98 helper, or make a signed Tower request with the Flight Deck app identity:
+Use `ambulando-cli` only for operations listed by `ambulando-cli commands --json`. Create the task through the session broker:
+
+```bash
+ambulando-cli task create --workspace <workspace-id> --channel <channel-id> \
+  --title "<outcome>" --description "<self-contained brief>" \
+  --state in_progress --thread <originating-thread-id> --json
+```
+
+Read the created task back before continuing. If `task create` is unavailable or the broker denies it, report the exact error; where an existing local NIP-98 helper or the Flight Deck app identity is authorized, make the equivalent signed Tower request:
 
 ```text
 POST /api/v4/flightdeck-pg/workspaces/<workspace-id>/channels/<channel-id>/tasks
@@ -57,11 +64,10 @@ Add an execution-contract task comment before or when work starts. Keep validati
 
 ## Dispatch A Supervised Worker
 
-Use `wingman.ts dispatch create` as the ordinary session-to-session path. Prefer a prompt file under verified Git-ignored `tmp/docs/handoffs/`, and ensure it is untracked, so the operational handoff remains reviewable without publishing private context.
+Use `ambulando-cli dispatch create` as the ordinary session-to-session path; it needs `SESSION_ID` and the Autopilot connection described in `wingman-sessions`. Prefer a prompt file under verified Git-ignored `tmp/docs/handoffs/`, and ensure it is untracked, so the operational handoff remains reviewable without publishing private context.
 
 ```bash
-cd "${AUTOPILOT_REPO:-$HOME/code/wm/autopilot}"
-bun clis/wingman.ts dispatch create \
+ambulando-cli dispatch create \
   --agent codex \
   --directory <working-directory> \
   --name "<short worker name>" \
@@ -81,9 +87,9 @@ Prefer queue-add only if specifically authorized for this destination:
 bun <autopilot-checkout>/clis/sessions.ts queue-add <manager-session-id> "<question and routing context>" --bot-crypto --json
 Verify live command/connection behavior; no key or owner impersonation fallback.
 Check YOUR queue before work, at milestones/decisions, validation and handoff:
-bun <autopilot-checkout>/clis/wingman.ts session queue list
+ambulando-cli session queue list
 Immediately consume each exact incorporated revision; track unfinished actions on task/plan:
-bun <autopilot-checkout>/clis/wingman.ts session queue consume <item-id> --revision <read-revision> --reason "<what was incorporated>"
+ambulando-cli session queue consume <item-id> --revision <read-revision> --reason "<what was incorporated>"
 Continue independent work while awaiting answers; pause dependent actions.
 Return completion through normal supervised callback; do not queue a duplicate final.
 ```
@@ -94,7 +100,7 @@ The manager retains worker session/dispatch IDs, checks its own queue and worker
 
 Callbacks default to the calling session through `SESSION_ID`. Use unmonitored dispatch only when the user explicitly wants it; `--callback false` removes the durable supervisor callback.
 
-Capture the returned dispatch and worker session IDs. Give the worker explicit lifecycle metadata at the start, or require it to set its own:
+Capture the returned dispatch and worker session IDs. Give the worker explicit lifecycle metadata at the start, or require it to set its own. Session metadata is not part of `ambulando-cli`; run it from the Autopilot checkout:
 
 ```bash
 bun clis/sessions.ts metadata-update <worker-session-id> \
@@ -112,7 +118,7 @@ bun clis/sessions.ts metadata-update <worker-session-id> --next-action stop
 Callbacks are stored in a durable callback inbox, separately from the ordinary prompt queue. Inspect live unresolved callbacks during supervision and when Autopilot sends an inbox wake:
 
 ```bash
-bun clis/wingman.ts dispatch inbox
+ambulando-cli dispatch inbox
 ```
 
 A running session can review, report and acknowledge/close a handled callback before its wake turn; it need not wait for another turn. Close only callbacks actually reviewed. A callback arriving later stays unresolved. Read the `wingman-sessions` skill for the separate ordinary queue consume-on-incorporation workflow.
@@ -122,14 +128,14 @@ The callback is a durable notification, not automatic acceptance. Inspect the wo
 If no terminal callback arrives, inspect explicitly; do not assume running, failed, or complete:
 
 ```bash
-bun clis/wingman.ts dispatch status <dispatch-id>
+ambulando-cli dispatch status <dispatch-id>
 ```
 
 After reviewing the callback and updating the authoritative task/thread, acknowledge and then close the dispatch:
 
 ```bash
-bun clis/wingman.ts dispatch acknowledge <dispatch-id>
-bun clis/wingman.ts dispatch close <dispatch-id>
+ambulando-cli dispatch acknowledge <dispatch-id>
+ambulando-cli dispatch close <dispatch-id>
 ```
 
 Use `dispatch retry <dispatch-id>` only when a terminal callback exists but delivery needs retrying. A missing terminal callback still requires `dispatch status` and direct inspection of the worker session.

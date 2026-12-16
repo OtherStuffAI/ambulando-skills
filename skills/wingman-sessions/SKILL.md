@@ -5,14 +5,14 @@ description: Inspect and consume steering incorporated during a running Wingman 
 
 # Active session work
 
-Autopilot owns session prompt queues and supervised dispatch callback inboxes. They are separate stores. Use the supported CLI/API, never direct runtime database edits. Locate the active Autopilot checkout and follow repository instructions; common current path is `~/code/wm/autopilot`.
+Autopilot owns session prompt queues and supervised dispatch callback inboxes. They are separate stores. Use the supported CLI/API, never direct runtime database edits. `ambulando-cli session queue` and `ambulando-cli dispatch` run the bundled Autopilot client with Bun and need an authorized Autopilot connection: the calling `SESSION_ID`, the session's capability broker, and `WINGMAN_URL` or `--url` (default `http://127.0.0.1:3600`). In an Autopilot checkout (commonly `~/code/wm/autopilot`), `bun clis/wingman.ts` accepts the same arguments.
 
 ## Ordinary queued prompts
 
 During authorized work, inspect this session's pending queue at useful milestones, when new work is reported, and before final handoff:
 
 ```bash
-bun clis/wingman.ts session queue list
+ambulando-cli session queue list
 ```
 
 The CLI defaults to the calling `SESSION_ID`. Read each item's complete content and retain its exact UUID and returned `revision` string. If it references a shared task/thread, fetch that authoritative source before acting. Incorporate relevant steering into the current work; keep unrelated or unincorporated items pending.
@@ -20,7 +20,7 @@ The CLI defaults to the calling `SESSION_ID`. Read each item's complete content 
 Immediately after incorporating an item into context or the active plan, consume only that item and the revision actually read. Consumption is not task completion: retain unfinished actions, decisions, reporting and follow-up on the task/plan; do not leave an incorporated prompt pending until completion:
 
 ```bash
-bun clis/wingman.ts session queue consume <item-id> \
+ambulando-cli session queue consume <item-id> \
   --revision <revision-from-list> \
   --reason "Incorporated steering into the active plan; outstanding actions tracked on task"
 ```
@@ -32,7 +32,7 @@ Own queue list/consume/reconcile operations use the local capability broker and 
 If `consume` is unavailable or denied, do not claim success. Inspect the supported `acknowledge` endpoint semantics: where it records the same exact revision in handled history without declaring task completion, it can record incorporation with an explicit reason and outstanding task/plan obligations:
 
 ```bash
-bun clis/wingman.ts session queue acknowledge <item-id> \
+ambulando-cli session queue acknowledge <item-id> \
   --revision <revision-from-list> \
   --reason "Incorporated steering; consume unavailable; outstanding work remains on task"
 ```
@@ -47,7 +47,7 @@ Do not clear the queue, delete items blindly, consume merely because an item was
 
 Every supervised brief must identify the manager session, Autopilot checkout/URL or connection context when needed, task and report destination. Workers ask the manager questions instead of silently guessing a consequential decision. Include worker session/task, decision needed, recommendation and blocking status. Continue independent work while waiting; pause dependent actions.
 
-From the identified Autopilot checkout, verify the live CLI and broker authority before sending. For the current broker scope, use authorized session messaging:
+Session messaging is not part of `ambulando-cli`; run it from the identified Autopilot checkout. Verify the live CLI and broker authority before sending. For the current broker scope, use authorized session messaging:
 
 ```bash
 bun clis/sessions.ts send <manager-session-id> "<question and routing context>" --bot-crypto --json
@@ -70,7 +70,7 @@ The manager retains dispatch and worker session IDs, actively checks its own que
 If `deliveryActive` is true, the item is still Dispatching and reconciliation is refused. After a delivery attempt finishes, an uncertain claim is shown as unresolved. A claimed item may have crossed the send boundary even when no HTTP response arrived. Wait until the delivery attempt has finished, inspect its `deliveryId`, claim state and supporting output, then resolve the exact claim with the revision and claim token returned by list:
 
 ```bash
-bun clis/wingman.ts session queue reconcile <item-id> \
+ambulando-cli session queue reconcile <item-id> \
   --revision <revision-from-list> \
   --claim-token <claim-token-from-list> \
   --resolution accepted \
@@ -86,14 +86,14 @@ Queue history is bounded: the API/UI retains at most 100 recent full handled eve
 Inspect the durable inbox during supervision and whenever Autopilot reports an inbox wake:
 
 ```bash
-bun clis/wingman.ts dispatch inbox
+ambulando-cli dispatch inbox
 ```
 
 Review each worker result against supporting repository/test evidence and current task/thread context. Take required follow-up or reporting actions, then acknowledge and close only the callbacks actually handled:
 
 ```bash
-bun clis/wingman.ts dispatch acknowledge <dispatch-id>
-bun clis/wingman.ts dispatch close <dispatch-id>
+ambulando-cli dispatch acknowledge <dispatch-id>
+ambulando-cli dispatch close <dispatch-id>
 ```
 
 A running manager can do this before a future wake turn. Do not poll the ordinary prompt queue for supervised callbacks or queue the callback body again. Newly arriving callbacks stay unresolved; recheck the inbox before final handoff. A worker's completion claim does not itself satisfy managerial review. If the callback has not arrived, inspect the specific dispatch with `dispatch status <dispatch-id>`.

@@ -35,7 +35,7 @@ Typical repo: `~/code/wm/autopilot` or `~/code/wingmanbefree/autopilot`.
 
 Owns sessions, Agent Direct, dispatch, pipelines, triggers, app registry, WApp lifecycle, and capability brokerage. Prefer its CLI and APIs over editing runtime JSON or SQLite directly.
 
-Useful entrypoints:
+The packaged `ambulando-cli` bundles this checkout's `flightdeck`, `dispatch`, `session queue` and `forgejo issues` operations without the `flightdeck` prefix; `cli/provenance.json` in that package records the source commit. Checkout entrypoints:
 
 ```bash
 cd "${AUTOPILOT_REPO:-$HOME/code/wm/autopilot}"

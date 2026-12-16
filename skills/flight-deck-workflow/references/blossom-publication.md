@@ -11,11 +11,11 @@ copy/reupload bytes, remove its message link, or substitute the human owner to
 bypass denied source permission.
 
 ```bash
-bun clis/wingman.ts flightdeck attachment blossom <storage-id> \
+ambulando-cli attachment blossom <storage-id> \
   --message <message-id> --workspace <workspace-id> --json
-bun clis/wingman.ts flightdeck attachment publish <storage-id> \
+ambulando-cli attachment publish <storage-id> \
   --message <message-id> --workspace <workspace-id> --public --json
-bun clis/wingman.ts flightdeck attachment unpublish <storage-id> \
+ambulando-cli attachment unpublish <storage-id> \
   --message <message-id> --workspace <workspace-id> --json
 ```
 
@@ -49,16 +49,16 @@ A 409 can mean source-link identity or bytes changed; reread status and the
 request before retrying. A 404 can mean the source is removed/deleted/inaccessible,
 not permission to copy it elsewhere.
 
-From the active Autopilot checkout, inspect publication status and version IDs:
+Inspect publication status and version IDs:
 
 ```bash
-bun clis/wingman.ts flightdeck file blossom <file-id> --workspace <workspace-id> --json
+ambulando-cli file blossom <file-id> --workspace <workspace-id> --json
 ```
 
 Select the intended `version_id` from that response, then publish explicitly:
 
 ```bash
-bun clis/wingman.ts flightdeck file publish <file-id> --workspace <workspace-id> \
+ambulando-cli file publish <file-id> --workspace <workspace-id> \
   --version <version-id> --public --json
 ```
 
@@ -77,7 +77,7 @@ export keys or replace the actor with the human owner when permission is denied.
 Remove only your actor's publication reference when requested:
 
 ```bash
-bun clis/wingman.ts flightdeck file unpublish <file-id> --workspace <workspace-id> \
+ambulando-cli file unpublish <file-id> --workspace <workspace-id> \
   --version <version-id> --json
 ```
 

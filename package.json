@@ -1,15 +1,52 @@
 {
-  "name": "ambulando-skills",
-  "version": "0.2.2",
-  "description": "Ambulando CLI and shared operating skills for Ambulando and NStack",
+  "name": "ambulando-cli",
+  "version": "0.3.0",
+  "description": "Ambulando CLI, Core and operating skills for agents working with Ambulando, NStack and Autopilot",
   "type": "module",
-  "bin": { "ambulando": "bin/ambulando.mjs" },
+  "bin": {
+    "ambulando": "bin/ambulando.mjs",
+    "ambulando-cli": "bin/ambulando.mjs"
+  },
+  "exports": {
+    "./core/*": "./core/*",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "prepack": "node scripts/verify-cli.mjs",
-    "test": "node --test scripts/install-skills.test.mjs"
+    "test": "node --test scripts/*.test.mjs test/*.test.mjs"
   },
-  "files": ["bin/", "cli/", "skills/", "scripts/install-skills.mjs", "LICENSE", "README.md", "CHANGELOG.md"],
-  "engines": { "node": ">=18" },
-  "repository": { "type": "git", "url": "https://github.com/OtherStuffAI/ambulando-skills.git" },
+  "files": [
+    "bin/",
+    "core/",
+    "cli/",
+    "skills/",
+    "scripts/install-skills.mjs",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@noble/curves": "2.5.0",
+    "@scure/base": "2.5.1"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "keywords": [
+    "ambulando",
+    "nstack",
+    "nostr",
+    "agents",
+    "cli",
+    "skills"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OtherStuffAI/ambulando-skills.git"
+  },
+  "homepage": "https://github.com/OtherStuffAI/ambulando-skills#readme",
+  "bugs": {
+    "url": "https://github.com/OtherStuffAI/ambulando-skills/issues"
+  },
   "license": "MIT"
 }

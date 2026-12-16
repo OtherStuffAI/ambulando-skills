@@ -9,7 +9,7 @@ Before acting on an Ambulando/NStack request, load `working-with-ambulando-and-n
 
 ## Native Flight Deck handoff
 
-In Flight Deck chats, task comments and document discussions, return channel-owned artefacts as `@[Artefact title](mention:file:<file-uuid>)`; ordinary Docs use `@[Document title](mention:doc:<doc-uuid>)`. Use the saved NStack File/Doc record ID, never a storage-object ID, version ID or local path. These references open in the current app and retain its workspace context. Verify the record belongs to the intended workspace/channel and report its saved revision and access mode.
+In Flight Deck chats, task comments and document discussions, return channel-owned artefacts as `@[Artefact title](mention:file:<file-uuid>)`, ordinary Docs as `@[Document title](mention:doc:<doc-uuid>)`, and Routines as `@[Routine name](mention:routine:<routine-uuid>)`. Use the saved NStack File/Doc/Routine record ID, never a storage-object ID, version ID or local path. These references open in the current app and retain its workspace context. Verify the record belongs to the intended workspace/channel and report its saved revision and access mode.
 
 A hosted Ambulando URL (including `artefactid`/`workspaceid` query URLs) is not the handoff format: it navigates away from the current client and can disrupt the app. Keep service URLs for API operations, provenance and explicitly requested external-browser sharing. Preserve legacy source URLs when reading or when the user explicitly requests legacy WApp output. A native reference grants no additional access; report a missing reference/navigation capability rather than substituting a hosted link.
 
@@ -83,14 +83,13 @@ Before replying or acting:
 Use the PG-native agent CLI first:
 
 ```bash
-cd "${AUTOPILOT_REPO:-$HOME/code/wm/autopilot}"
-bun clis/wingman.ts flightdeck context --json
-bun clis/wingman.ts flightdeck thread read <thread-id> --workspace <workspace-id> --channel <channel-id> --json
-bun clis/wingman.ts flightdeck task show <task-id> --workspace <workspace-id> --json
-bun clis/wingman.ts flightdeck task comments <task-id> --workspace <workspace-id> --json
+ambulando-cli context --json
+ambulando-cli thread read <thread-id> --workspace <workspace-id> --channel <channel-id> --json
+ambulando-cli task show <task-id> --workspace <workspace-id> --json
+ambulando-cli task comments <task-id> --workspace <workspace-id> --json
 ```
 
-The removed `wingman.ts board` path is not a fallback. If `flightdeck` lacks an operation, use a NIP-98 signed typed Tower route under `/api/v4/flightdeck-pg`. Record a missing typed route as a product gap; do not revive Yoke or encrypted-record board tooling.
+In an Autopilot checkout or an older install, the same operations take the `flightdeck` prefix (`bun clis/wingman.ts flightdeck context --json`). The removed `wingman.ts board` path is not a fallback. If `ambulando-cli commands --json` lacks an operation, use a NIP-98 signed typed Tower route under `/api/v4/flightdeck-pg`. Record a missing typed route as a product gap; do not revive Yoke or encrypted-record board tooling.
 
 Read [references/agent-direct-and-supervision.md](references/agent-direct-and-supervision.md) before handling Agent Direct implementation, creating task-backed work from chat, supervising another session, or changing session goal/next-action metadata.
 
@@ -274,6 +273,10 @@ Preferred API route:
 POST /api/v4/flightdeck-pg/workspaces/:workspaceId/docs/:docId/comments
 ```
 
+## Routines authoring and editing
+
+When asked to create, inspect, validate, preview, or edit a Routine, read [routines-authoring.md](references/routines-authoring.md) and use `ambulando-cli routines` (`validate`, `preview`, `list`, `show`, `create`, `edit`, `propose`, `runs`). Produce the same canonical v6 definition used by the visual builder, preserve unknown configuration fields and approvals (never self-approve or bypass human review), and return the native Routine link `@[Routine Name](mention:routine:<routine-uuid>)`.
+
 ## Mentions And Links
 
 Use Flight Deck mention tags when referencing records. Do not paste raw UUIDs when a mention can be used. Agent-directed writes require both the visible canonical `@[Label](mention:agent:<npub>)` tag and a matching structured `mentions` entry with that exact agent npub. Derive both from one `{ npub, label }` value; visible body text alone is not routing authority. Use a broker-aware helper specified by local agent instructions when available.
@@ -287,10 +290,10 @@ Use Flight Deck mention tags when referencing records. Do not paste raw UUIDs wh
 
 ### Send an agent a task in the current thread
 
-Run `ambulando flightdeck context --json` and verify the workspace, channel and thread against the request. Replace the placeholders below with those IDs and the intended agent's verified npub and label. Use this for an authorized handoff. Let Agent Direct publish your normal final answer once.
+Run `ambulando-cli context --json` and verify the workspace, channel and thread against the request. Replace the placeholders below with those IDs and the intended agent's verified npub and label. Use this for an authorized handoff. Let Agent Direct publish your normal final answer once.
 
 ```sh
-ambulando flightdeck chat reply \
+ambulando-cli chat reply \
   --workspace '<workspace-id>' --channel '<channel-id>' --thread '<thread-id>' \
   --body 'Please check the calculation and reply in this thread.' \
   --mentions-json '[{"type":"agent","npub":"<agent-npub>","label":"Reviewer"}]' --json
@@ -308,6 +311,7 @@ Mention forms:
 @[Message](mention:message:<message-id>)
 @[Document Title](mention:doc:<doc-id>)
 @[Artefact Title](mention:file:<file-id>)
+@[Routine Name](mention:routine:<routine-id>)
 @[Person Name](mention:person:<npub>)
 @[Agent Name](mention:agent:<npub>)
 ```

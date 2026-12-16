@@ -1,8 +1,11 @@
 {
   "repository": "Autopilot",
-  "commit": "e79ba1a08af6e4db116323b5d4da5342c133c943",
+  "repositoryUrl": "https://github.com/OtherStuffAI/wm-autopilot",
+  "commit": "734423a69c8be59da5c77cfb48300aa59d43d34c",
+  "reachableFrom": "origin/main",
   "entrypoint": "clis/ambulando.ts",
   "bunVersion": "1.4.4",
+  "install": "bun install --frozen-lockfile --ignore-scripts",
   "lockSha256": "685cc908b0645a4bebf216f8f3bb65c41ed3768afa51d5993724074c8da80d1b",
-  "sha256": "78665ff53a1b843d69236d3ecfbf1b5e4a7d6f885f0826b903dc7ef03061dfea"
+  "sha256": "c66b7a003619f747218b53debdce4d8cb88c6d8d71bd0e9df5b7a60eb621c798"
 }

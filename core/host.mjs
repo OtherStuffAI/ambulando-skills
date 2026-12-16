@@ -1,0 +1,430 @@
+// Mac host bridge adapter: `ambulando.host-bridge.v1`.
+//
+// When the Ambulando Mac helper (AmbulandoAgentHost) launches this CLI for a local-agent
+// job it sets:
+//
+//   AMBULANDO_HOST_BRIDGE=v1
+//   AMBULANDO_HOST_SOCKET=<absolute path of a per-user unix socket (dir 0700, socket 0600)>
+//   AMBULANDO_HOST_SESSION=<per-job token: 43-char base64url of 32 random bytes>
+//   AMBULANDO_AGENT_NPUB=<agent npub>  (sanity check only)
+//
+// The helper is the only signer. The agent key never leaves it, there is no generic
+// signing, and the device key is exposed as a public npub + fingerprint only. NStack
+// remains authoritative: the CLI performs every HTTP request itself.
+//
+// Framing: one request and one response per connection, each a 4-byte big-endian length
+// followed by UTF-8 JSON, at most 512 KiB.
+//   → {"v":1,"session":"<token>","op":"<op>", ...fields}
+//   ← {"v":1,"ok":true, ...}  |  {"v":1,"ok":false,"code":"<code>","message":"<text>"}
+//
+// Operations used here:
+//   hello        → agent, device, session routing context, operations, expires_at
+//   sign_nip98   {method,url,body_sha256,created_at} → {authorization, app_npub}
+//                The host signs kind 27235 with exactly [u, method, payload?] at created_at.
+//   sign_message {workspace_id,channel_id,thread_id?,message_id?,revision?,mentions_sha256?,
+//                 body,created_at} → {event}
+//                The host signs the kind 33358 PG chat content signature with canonical tags.
+//
+// If AMBULANDO_HOST_BRIDGE is absent this module is inert. If it is present and anything
+// fails, the CLI fails closed; it never falls back to a locally enrolled key.
+// The session token is never written to disk, logs, output or error messages.
+import { connect } from 'node:net';
+import { lstatSync } from 'node:fs';
+import { dirname, isAbsolute } from 'node:path';
+import { normalizePublicKey, verifyEvent } from './identity.mjs';
+import { MESSAGE_SIGNATURE_KIND, MESSAGE_SIGNATURE_PROTOCOL, NIP98_KIND, sha256Hex } from './remote-nostr.mjs';
+import { requireId, validateBackend } from './remote-http.mjs';
+
+export const HOST_BRIDGE_VERSION = 'v1';
+export const PROTOCOL_VERSION = 1;
+export const MAX_FRAME_BYTES = 512 * 1024;
+export const DEFAULT_TIMEOUT_MS = 30_000;
+export const NIP98_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+export const JOB_KINDS = Object.freeze(['chat', 'task', 'local']);
+
+// sysexits-style codes so harnesses can tell a refusal from an outage.
+export const EXIT = Object.freeze({ ok: 0, error: 1, usage: 2, unavailable: 69, denied: 77 });
+
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const UNAVAILABLE = new Set(['bridge_absent', 'bridge_misconfigured', 'bridge_unavailable', 'bridge_protocol', 'unauthenticated',
+  'session_expired', 'signer_unavailable', 'device_unavailable', 'signer_invalid', 'core_unavailable']);
+const DENIED = new Set(['no_workspace_binding', 'origin_denied', 'workspace_denied', 'operation_denied']);
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+const MESSAGE_TAG_ORDER = ['protocol', 'body_sha256', 'workspace_id', 'channel_id', 'thread_id', 'message_id', 'revision', 'mentions_sha256'];
+
+export function hostError(code, message, extra = {}) {
+  return Object.assign(new Error(message), { code, ...extra });
+}
+
+export function exitCodeFor(code) {
+  if (code === 'usage') return EXIT.usage;
+  if (UNAVAILABLE.has(code)) return EXIT.unavailable;
+  if (DENIED.has(code)) return EXIT.denied;
+  return EXIT.error;
+}
+
+/** Parse the launch environment. Returns null when no bridge was requested; throws when it is half-configured. */
+export function hostBridgeConfig(env = process.env) {
+  const bridge = env.AMBULANDO_HOST_BRIDGE;
+  if (bridge === undefined || bridge === '') return null;
+  if (bridge !== HOST_BRIDGE_VERSION) throw hostError('bridge_misconfigured', `unsupported AMBULANDO_HOST_BRIDGE (expected ${HOST_BRIDGE_VERSION})`);
+  const socket = env.AMBULANDO_HOST_SOCKET ?? '';
+  if (!socket || !isAbsolute(socket)) throw hostError('bridge_misconfigured', 'AMBULANDO_HOST_SOCKET must be an absolute path');
+  const session = env.AMBULANDO_HOST_SESSION ?? '';
+  if (!TOKEN.test(session)) throw hostError('bridge_misconfigured', 'AMBULANDO_HOST_SESSION is missing or malformed');
+  let agent;
+  try {
+    agent = normalizePublicKey(env.AMBULANDO_AGENT_NPUB ?? '');
+  } catch {
+    throw hostError('bridge_misconfigured', 'AMBULANDO_AGENT_NPUB must be a valid npub');
+  }
+  // Keep the token off the enumerable surface so JSON.stringify / util.inspect never print it.
+  const config = { socket, agentNpub: agent.npub, agentPubkey: agent.pubkey };
+  Object.defineProperty(config, 'session', { value: session, enumerable: false });
+  return config;
+}
+
+/** The socket and its directory must belong to this user and be private (dir 0700, socket 0600). */
+export function checkSocketPath(path, { uid = typeof process.getuid === 'function' ? process.getuid() : null, lstat = lstatSync } = {}) {
+  let dir, sock;
+  try {
+    dir = lstat(dirname(path));
+    sock = lstat(path);
+  } catch (error) {
+    throw hostError('bridge_unavailable', `host bridge socket is not reachable (${error.code ?? 'error'})`);
+  }
+  if (!dir.isDirectory()) throw hostError('bridge_unavailable', 'host bridge socket directory is not a directory');
+  if (!sock.isSocket()) throw hostError('bridge_unavailable', 'AMBULANDO_HOST_SOCKET is not a socket');
+  if (uid !== null && (dir.uid !== uid || sock.uid !== uid)) throw hostError('bridge_unavailable', 'host bridge socket is owned by another user');
+  if ((dir.mode & 0o077) || (sock.mode & 0o077)) throw hostError('bridge_unavailable', 'host bridge socket or its directory is accessible to other users');
+}
+
+export function encodeFrame(message) {
+  const body = Buffer.from(JSON.stringify(message), 'utf8');
+  if (body.length > MAX_FRAME_BYTES) throw hostError('bad_request', 'host bridge request exceeds 512 KiB');
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(body.length, 0);
+  return Buffer.concat([header, body]);
+}
+
+/** Decode one complete frame from `buffer`. Returns null while incomplete. */
+export function decodeFrame(buffer) {
+  if (buffer.length < 4) return null;
+  const length = buffer.readUInt32BE(0);
+  if (length > MAX_FRAME_BYTES) throw hostError('bridge_protocol', 'host bridge response exceeds 512 KiB');
+  if (buffer.length < 4 + length) return null;
+  if (buffer.length > 4 + length) throw hostError('bridge_protocol', 'host bridge sent trailing data');
+  let message;
+  try {
+    message = JSON.parse(buffer.subarray(4, 4 + length).toString('utf8'));
+  } catch {
+    throw hostError('bridge_protocol', 'host bridge response is not JSON');
+  }
+  if (!message || typeof message !== 'object' || Array.isArray(message)) throw hostError('bridge_protocol', 'host bridge response is not an object');
+  return message;
+}
+
+/** Send one request over a fresh connection and return the successful response; host errors are rethrown with their code. */
+export function bridgeRequest(config, op, fields = {}, { timeoutMs = DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
+  const frame = encodeFrame({ ...fields, v: PROTOCOL_VERSION, session: config.session, op });
+  return new Promise((resolvePromise, reject) => {
+    let settled = false;
+    let buffer = Buffer.alloc(0);
+    const sock = connectImpl(config.socket);
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.destroy();
+      if (error) reject(error); else resolvePromise(value);
+    };
+    const timer = setTimeout(() => finish(hostError('bridge_unavailable', `host bridge ${op} timed out`)), timeoutMs);
+    sock.on('connect', () => sock.write(frame));
+    sock.on('error', error => finish(hostError('bridge_unavailable', `host bridge connection failed (${error.code ?? 'error'})`)));
+    sock.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (buffer.length > 4 + MAX_FRAME_BYTES) return finish(hostError('bridge_protocol', 'host bridge response exceeds 512 KiB'));
+      let reply;
+      try { reply = decodeFrame(buffer); } catch (error) { return finish(error); }
+      if (!reply) return;
+      if (reply.v !== PROTOCOL_VERSION) return finish(hostError('bridge_protocol', 'host bridge replied with an unsupported protocol version'));
+      if (reply.ok === true) return finish(null, reply);
+      const code = typeof reply.code === 'string' && /^[a-z0-9_]{1,64}$/.test(reply.code) ? reply.code : 'bridge_protocol';
+      const message = typeof reply.message === 'string' ? reply.message.slice(0, 500) : `host bridge refused ${op}`;
+      finish(hostError(code, message, { op }));
+    });
+    sock.on('end', () => finish(hostError('bridge_protocol', `host bridge closed the connection before answering ${op}`)));
+  });
+}
+
+function optionalId(value, name) {
+  return value === undefined || value === null ? undefined : requireId(value, name);
+}
+
+/** Validate a `hello` reply against the launch environment and normalise it. */
+export function validateHello(reply, config) {
+  const agentNpub = reply?.agent?.npub;
+  if (agentNpub !== config.agentNpub) throw hostError('bridge_protocol', 'host bridge agent does not match AMBULANDO_AGENT_NPUB');
+  const ops = Array.isArray(reply.operations) ? reply.operations.filter(op => typeof op === 'string') : [];
+  const raw = reply.context;
+  if (!raw || typeof raw !== 'object') throw hostError('bridge_protocol', 'host bridge hello has no session context');
+  if (!JOB_KINDS.includes(raw.job_kind)) throw hostError('bridge_protocol', 'host bridge hello has an unknown job_kind');
+  const context = { job_id: requireId(raw.job_id, 'job_id'), job_kind: raw.job_kind };
+  try {
+    if (raw.origin !== undefined || raw.workspace_id !== undefined || raw.app_npub !== undefined) {
+      context.origin = validateBackend(raw.origin);
+      context.workspace_id = requireId(raw.workspace_id, 'workspace_id');
+      context.app_npub = normalizePublicKey(raw.app_npub).npub;
+    }
+    for (const field of ['scope_id', 'channel_id', 'thread_id', 'task_id', 'trigger_message_id']) {
+      const id = optionalId(raw[field], field);
+      if (id) context[field] = id;
+    }
+  } catch (error) {
+    throw hostError('bridge_protocol', `host bridge session context is invalid: ${error.message}`);
+  }
+  let device = null;
+  if (reply.device && typeof reply.device === 'object') {
+    try {
+      const { npub, pubkey } = normalizePublicKey(reply.device.npub);
+      if (reply.device.fingerprint !== sha256Hex(Buffer.from(pubkey, 'hex'))) throw new Error('fingerprint mismatch');
+      device = { npub, fingerprint: reply.device.fingerprint };
+    } catch (error) {
+      throw hostError('bridge_protocol', `host bridge device identity is invalid: ${error.message}`);
+    }
+  }
+  const expiresAt = Number.isInteger(reply.expires_at) ? reply.expires_at : null;
+  return {
+    agent: { npub: config.agentNpub, ...(typeof reply.agent.id === 'string' ? { id: reply.agent.id } : {}) },
+    device,
+    ...(device ? {} : { device_error: typeof reply.device_error === 'string' ? reply.device_error : 'device_unavailable' }),
+    context,
+    operations: ops,
+    expires_at: expiresAt,
+  };
+}
+
+function tagMap(tags, allowed) {
+  if (!Array.isArray(tags)) throw hostError('operation_denied', 'event tags must be an array');
+  const map = new Map();
+  for (const tag of tags) {
+    if (!Array.isArray(tag) || tag.length !== 2 || tag.some(v => typeof v !== 'string')) throw hostError('operation_denied', 'event tags must be [name, value] string pairs');
+    if (!allowed.includes(tag[0])) throw hostError('operation_denied', `host bridge does not sign the "${tag[0]}" tag`);
+    if (map.has(tag[0])) throw hostError('operation_denied', `duplicate "${tag[0]}" tag`);
+    map.set(tag[0], tag[1]);
+  }
+  return map;
+}
+
+function requireCreatedAt(unsigned) {
+  if (!Number.isInteger(unsigned.created_at)) throw hostError('operation_denied', 'event created_at must be an integer');
+  return unsigned.created_at;
+}
+
+/** Translate an unsigned NIP-98 event into a `sign_nip98` request, enforcing the session origin locally first. */
+export function nip98Request(unsigned, context) {
+  if ((unsigned.content ?? '') !== '') throw hostError('operation_denied', 'NIP-98 events have empty content');
+  const tags = tagMap(unsigned.tags, ['u', 'method', 'payload']);
+  const order = (unsigned.tags ?? []).map(tag => tag[0]).join(',');
+  if (!['u,method', 'u,method,payload'].includes(order)) throw hostError('operation_denied', 'NIP-98 tags must be u, method, then optional payload');
+  const method = tags.get('method');
+  if (!NIP98_METHODS.includes(method)) throw hostError('operation_denied', `method ${method} is not signable`);
+  let url;
+  try { url = new URL(tags.get('u')); } catch { throw hostError('operation_denied', 'NIP-98 u tag must be an absolute URL'); }
+  if (url.username || url.password || url.hash) throw hostError('operation_denied', 'NIP-98 URL must not contain credentials or a fragment');
+  if (!context.origin) throw hostError('no_workspace_binding', 'this host job has no workspace binding, so NStack requests cannot be signed');
+  if (url.origin !== context.origin) throw hostError('origin_denied', 'request origin differs from the host session origin');
+  const payload = tags.get('payload') ?? null;
+  if (payload !== null && !HEX64.test(payload)) throw hostError('operation_denied', 'payload tag must be a sha256 hex digest');
+  if (BODY_METHODS.has(method) && payload === null) throw hostError('operation_denied', `${method} requests must carry a payload hash`);
+  return { method, url: tags.get('u'), body_sha256: payload, created_at: requireCreatedAt(unsigned) };
+}
+
+/** Translate an unsigned PG chat content signature (kind 33358) into a `sign_message` request. */
+export function messageRequest(unsigned, context) {
+  const content = unsigned.content ?? '';
+  if (typeof content !== 'string') throw hostError('operation_denied', 'message content must be a string');
+  const tags = tagMap(unsigned.tags, MESSAGE_TAG_ORDER);
+  const names = (unsigned.tags ?? []).map(tag => tag[0]);
+  const expected = MESSAGE_TAG_ORDER.filter(name => tags.has(name));
+  if (names.join(',') !== expected.join(',')) throw hostError('operation_denied', 'message signature tags are not in canonical order');
+  if (tags.get('protocol') !== MESSAGE_SIGNATURE_PROTOCOL) throw hostError('operation_denied', 'unsupported message signature protocol');
+  if (tags.get('body_sha256') !== sha256Hex(content)) throw hostError('operation_denied', 'body_sha256 does not match the message body');
+  if (!context.workspace_id) throw hostError('no_workspace_binding', 'this host job has no workspace binding, so messages cannot be signed');
+  const request = { workspace_id: requireIdOr(tags.get('workspace_id'), 'workspace_id'), channel_id: requireIdOr(tags.get('channel_id'), 'channel_id') };
+  if (request.workspace_id !== context.workspace_id) throw hostError('workspace_denied', 'message workspace differs from the host session workspace');
+  for (const name of ['thread_id', 'message_id']) if (tags.has(name)) request[name] = requireIdOr(tags.get(name), name);
+  if (tags.has('revision')) {
+    if (!/^(0|[1-9][0-9]{0,15})$/.test(tags.get('revision'))) throw hostError('operation_denied', 'revision must be a non-negative integer');
+    request.revision = Number(tags.get('revision'));
+  }
+  if (tags.has('mentions_sha256')) {
+    if (!HEX64.test(tags.get('mentions_sha256'))) throw hostError('operation_denied', 'mentions_sha256 must be a sha256 hex digest');
+    request.mentions_sha256 = tags.get('mentions_sha256');
+  }
+  return { ...request, body: content, created_at: requireCreatedAt(unsigned) };
+}
+
+function requireIdOr(value, name) {
+  let id = null;
+  try { id = requireId(value, name); } catch { /* reported below */ }
+  // The host re-derives tags from these fields, so only canonical lowercase IDs round-trip exactly.
+  if (id === null || id !== value) throw hostError('operation_denied', `${name} must be a lowercase UUID`);
+  return id;
+}
+
+/** The host's signed event must be exactly the requested event, by the agent key, with a valid Schnorr signature. */
+export function checkSignedEvent(event, unsigned, pubkey) {
+  if (!event || typeof event !== 'object') throw hostError('signer_invalid', 'host bridge returned no event');
+  if (event.pubkey !== pubkey) throw hostError('signer_invalid', 'host bridge signed with a key other than the agent key');
+  if (event.kind !== unsigned.kind || event.created_at !== unsigned.created_at || event.content !== (unsigned.content ?? '')
+    || JSON.stringify(event.tags) !== JSON.stringify(unsigned.tags ?? [])) {
+    throw hostError('signer_invalid', 'host bridge signed a different event than requested');
+  }
+  if (!verifyEvent(event)) throw hostError('signer_invalid', 'host bridge returned an invalid signature');
+  return { id: event.id, pubkey: event.pubkey, created_at: event.created_at, kind: event.kind, tags: event.tags, content: event.content, sig: event.sig };
+}
+
+function decodeAuthorization(header) {
+  const match = /^Nostr ([A-Za-z0-9+/]+={0,2})$/.exec(String(header ?? ''));
+  if (!match) throw hostError('signer_invalid', 'host bridge returned a malformed Authorization header');
+  try {
+    return JSON.parse(Buffer.from(match[1], 'base64').toString('utf8'));
+  } catch {
+    throw hostError('signer_invalid', 'host bridge Authorization header is not a Nostr event');
+  }
+}
+
+/**
+ * Build a `signEvent(unsigned)` that routes the only two signable kinds through the host.
+ * Anything else is refused locally: the bridge offers no generic signing.
+ */
+export function hostSignEvent(config, hello, { request = bridgeRequest, requestOptions } = {}) {
+  const { context } = hello;
+  return async function signEvent(unsigned) {
+    if (!unsigned || typeof unsigned !== 'object') throw hostError('operation_denied', 'signEvent requires an event');
+    if (unsigned.pubkey !== undefined && unsigned.pubkey !== config.agentPubkey) throw hostError('operation_denied', 'event pubkey is not the host agent key');
+    const event = { ...unsigned, pubkey: config.agentPubkey, content: unsigned.content ?? '', tags: unsigned.tags ?? [] };
+    if (event.kind === NIP98_KIND) {
+      const reply = await request(config, 'sign_nip98', nip98Request(event, context), requestOptions);
+      if (reply.app_npub !== undefined && reply.app_npub !== context.app_npub) throw hostError('signer_invalid', 'host bridge signed for a different app');
+      return checkSignedEvent(decodeAuthorization(reply.authorization), event, config.agentPubkey);
+    }
+    if (event.kind === MESSAGE_SIGNATURE_KIND) {
+      if (!hello.operations.includes('sign_message')) throw hostError('unsupported_op', 'this host does not offer structured chat signing (sign_message)');
+      const reply = await request(config, 'sign_message', messageRequest(event, context), requestOptions);
+      return checkSignedEvent(reply.event, event, config.agentPubkey);
+    }
+    throw hostError('operation_denied', `host bridge does not sign kind ${event.kind}`);
+  };
+}
+
+/** Connect, authenticate with `hello` and return everything a remote operation needs. */
+export async function openHostSession(env = process.env, { request = bridgeRequest, requestOptions, checkSocket = checkSocketPath } = {}) {
+  const config = hostBridgeConfig(env);
+  if (!config) return null;
+  checkSocket(config.socket);
+  const hello = validateHello(await request(config, 'hello', {}, requestOptions), config);
+  if (hello.expires_at !== null && hello.expires_at <= Math.floor(Date.now() / 1000)) throw hostError('session_expired', 'host bridge session has expired');
+  return { config, hello, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
+}
+
+/** The `remote(args, ctx)` context for a host-launched job. Session routing supplies defaults only. */
+export function remoteContext(session, { store = null, fetch } = {}) {
+  const { context } = session.hello;
+  return {
+    npub: session.config.agentNpub,
+    backend: context.origin ?? null,
+    appNpub: context.app_npub ?? null,
+    workspace: context.workspace_id ?? null,
+    scope: context.scope_id ?? null,
+    channel: context.channel_id ?? null,
+    thread: context.thread_id ?? null,
+    task: context.task_id ?? null,
+    triggerMessage: context.trigger_message_id ?? null,
+    signEvent: session.signEvent,
+    store,
+    ...(fetch ? { fetch } : {}),
+    signer: 'host-bridge',
+    device: session.hello.device,
+    job: { id: context.job_id, kind: context.job_kind },
+  };
+}
+
+/** Public description of the host session; never contains the session token. */
+export function describeSession(session) {
+  const { hello } = session;
+  return {
+    ok: true,
+    bridge: HOST_BRIDGE_VERSION,
+    signer: 'host-bridge',
+    agent: hello.agent,
+    device: hello.device,
+    ...(hello.device_error ? { device_error: hello.device_error } : {}),
+    context: hello.context,
+    operations: hello.operations,
+    expires_at: hello.expires_at,
+  };
+}
+
+const HOST_USAGE = 'Usage: ambulando host [status|hello|context] [--json]\n'
+  + 'Inside a job launched by the Ambulando Mac helper, every other command runs as the job\'s agent, signed by the helper.';
+
+async function defaultRemote() {
+  try {
+    const module = await import('./remote.mjs');
+    if (typeof module.remote !== 'function') throw new Error('core/remote.mjs does not export remote()');
+    return module.remote;
+  } catch (error) {
+    if (error.code === 'ERR_MODULE_NOT_FOUND' && String(error.message).includes('remote.mjs')) {
+      throw hostError('core_unavailable', 'core/remote.mjs is not installed');
+    }
+    throw error;
+  }
+}
+
+/**
+ * Run one CLI invocation through the host bridge. Returns the numeric exit code.
+ * `host status|hello|context` describe the session; any other command is passed to
+ * remote(args, ctx) with the host signer. io: { env, stdout, stderr, remote, store, openStore, fetch, request, requestOptions, checkSocket }.
+ */
+export async function runHost(args, io = {}) {
+  const out = io.stdout ?? (text => process.stdout.write(`${text}\n`));
+  const err = io.stderr ?? (text => process.stderr.write(`${text}\n`));
+  const fail = error => {
+    const code = typeof error?.code === 'string' && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : 'error';
+    err(JSON.stringify({ ok: false, code, error: error?.message ?? String(error), signer: 'host-bridge' }));
+    return exitCodeFor(code);
+  };
+  try {
+    const argv = [...args];
+    if (argv[0] === 'host') {
+      const sub = argv.find((arg, index) => index > 0 && !arg.startsWith('-')) ?? 'status';
+      if (argv.includes('--help') || argv.includes('-h') || sub === 'help') { out(HOST_USAGE); return EXIT.ok; }
+      if (!['status', 'hello', 'context'].includes(sub)) return fail(hostError('usage', `unknown host command "${sub}". ${HOST_USAGE}`));
+    } else if (argv.length === 0) {
+      return fail(hostError('usage', HOST_USAGE));
+    }
+    const env = io.env ?? process.env;
+    const session = await openHostSession(env, io);
+    if (!session) return fail(hostError('bridge_absent', 'AMBULANDO_HOST_BRIDGE is not set; this process was not launched by the Ambulando host'));
+    if (argv[0] === 'host') {
+      const described = describeSession(session);
+      const sub = argv.find((arg, index) => index > 0 && !arg.startsWith('-')) ?? 'status';
+      out(JSON.stringify(sub === 'context' ? { ok: true, context: described.context } : described, null, 2));
+      return EXIT.ok;
+    }
+    const remote = io.remote ?? await defaultRemote();
+    const store = io.store ?? (io.openStore ? await io.openStore({ npub: session.config.agentNpub }) : null);
+    try {
+      const result = await remote(argv, remoteContext(session, { store, fetch: io.fetch }));
+      out(JSON.stringify(result, null, 2));
+      return result && typeof result === 'object' && result.ok === false ? exitCodeFor(result.error?.code ?? result.code) : EXIT.ok;
+    } finally {
+      if (!io.store && store && typeof store.close === 'function') await store.close();
+    }
+  } catch (error) {
+    return fail(error);
+  }
+}

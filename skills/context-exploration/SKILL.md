@@ -29,11 +29,11 @@ Deletion needs actual user authorization to delete the named subtree. Scope mana
 
 ## CLI alternative
 
-Run `bun clis/wingman.ts flightdeck context-tree help` from the active Autopilot checkout. For example:
+Run `ambulando-cli context-tree help` (in an Autopilot checkout, `bun clis/wingman.ts flightdeck context-tree help`). For example:
 
 ```sh
-bun clis/wingman.ts flightdeck context-tree list --workspace <workspace-id> --scope <scope-id> --json
-bun clis/wingman.ts flightdeck context-tree path <component-id> --workspace <workspace-id> --scope <scope-id> --json
+ambulando-cli context-tree list --workspace <workspace-id> --scope <scope-id> --json
+ambulando-cli context-tree path <component-id> --workspace <workspace-id> --scope <scope-id> --json
 ```
 
 Use the current broker capability and exact URL/method/body NIP-98 transport. Missing registration, delegation or signing allowlist is a surfaced boundary, never a reason to find keys or use SQL. Source installation does not prove loaded tools or live human/agent convergence; record activation gaps separately.
