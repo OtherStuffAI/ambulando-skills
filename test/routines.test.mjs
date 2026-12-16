@@ -551,6 +551,13 @@ test('validate and preview of a canonical edition payload keep ids, outputs and 
   assert.equal(previewed.ok, true, JSON.stringify(previewed.error));
   assert.deepEqual(previewed.waves, FIXTURE.branch_join_v1.waves);
 
+  const routed = await runRoutinesCommand(
+    ['routines', 'validate', '--draft-json', JSON.stringify({ ...payload, channel_id: CHANNEL_ID })],
+    { env: {} },
+  );
+  assert.equal(routed.ok, true, JSON.stringify(routed.error));
+  assert.equal(routed.definition_sha256, FIXTURE.branch_join_v1.definition_sha256);
+
   // A tampered canonical payload must not silently pass under its claimed identity.
   const tampered = { ...payload, outputs_json: '{"final_briefing":"rick.result"}' };
   const ok = await runRoutinesCommand(

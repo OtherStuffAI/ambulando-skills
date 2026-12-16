@@ -686,7 +686,11 @@ async function readRoutineLedger(client, routineRow, limit) {
  * is checked through the same canonical round-trip the clients use; anything else is a draft.
  */
 function planOfflineDraft(draft, { channel, defaultAgent, proposed }) {
-  if (isEditionPayload(draft)) return parseRoutineEdition(draft, { channel, proposed });
+  if (isEditionPayload(draft)) {
+    // `channel`/`channel_id` route the CLI call; they are not edition fields.
+    const { channel: _channel, channel_id: _channelId, ...payload } = draft;
+    return parseRoutineEdition(payload, { channel, proposed });
+  }
   return buildRoutinePlan(draft, { channel, defaultAgent, proposed });
 }
 
