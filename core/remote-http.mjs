@@ -57,19 +57,21 @@ export class RemoteHttp {
     this.timeoutMs = timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  async authorization(url, method, bodyText) {
+  async authorization(url, method, bodyText, sourceMessageId) {
     const tags = [['u', url], ['method', method]];
     // Tower requires a payload hash on every POST/PUT/PATCH, including the empty string.
     if (['POST', 'PUT', 'PATCH'].includes(method)) tags.push(['payload', sha256Hex(bodyText ?? '')]);
-    const event = await signChecked(this.signEvent, { kind: NIP98_KIND, created_at: this.now(), tags, content: '', pubkey: this.pubkeyHex }, this.pubkeyHex);
+    // Bridge metadata stays outside the signed event and HTTP headers.
+    const signer = sourceMessageId === undefined ? this.signEvent : event => this.signEvent(event, { sourceMessageId });
+    const event = await signChecked(signer, { kind: NIP98_KIND, created_at: this.now(), tags, content: '', pubkey: this.pubkeyHex }, this.pubkeyHex);
     return `Nostr ${Buffer.from(JSON.stringify(event), 'utf8').toString('base64')}`;
   }
 
   /** Signed request. `body` undefined sends no body; for POST/PUT/PATCH an empty string body is signed. */
-  async request(method, path, { query, body, raw = false, workspaceId, accept = 'application/json' } = {}) {
+  async request(method, path, { query, body, raw = false, workspaceId, sourceMessageId, accept = 'application/json' } = {}) {
     const url = buildUrl(this.origin, path, query);
     const bodyText = body === undefined ? (['POST', 'PUT', 'PATCH'].includes(method) ? '' : undefined) : typeof body === 'string' ? body : JSON.stringify(body);
-    const headers = { accept, authorization: await this.authorization(url, method, bodyText) };
+    const headers = { accept, authorization: await this.authorization(url, method, bodyText, sourceMessageId) };
     if (bodyText !== undefined && bodyText !== '') headers['content-type'] = 'application/json';
     if (this.appNpub) headers['x-flightdeck-pg-app-npub'] = this.appNpub;
     if (workspaceId) headers['x-flightdeck-pg-workspace-id'] = requireId(workspaceId, 'workspace');

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  EXIT, hostBridgeConfig, checkSocketPath, encodeFrame, decodeFrame, runHost, openHostSession, remoteContext, MAX_FRAME_BYTES,
+  EXIT, nip98Request, hostBridgeConfig, checkSocketPath, encodeFrame, decodeFrame, runHost, openHostSession, remoteContext, MAX_FRAME_BYTES,
 } from '../core/host.mjs';
 import { generateSecret, publicKeyOf, signWithSecret, npubEncode } from '../core/identity.mjs';
 import { RemoteHttp } from '../core/remote-http.mjs';
@@ -447,10 +447,14 @@ test('prefixed attachment checks canonical membership before signed storage and 
       return Response.json({ message });
     }
     assert.equal(url, ORIGIN + '/api/v4/storage/' + JOB + '/content');
+    const signed = JSON.parse(Buffer.from(options.headers.authorization.slice(6), 'base64'));
+    assert.deepEqual(signed.tags, [['u', url], ['method', 'GET']]);
+    assert.equal(Object.hasOwn(signed, 'source_message_id'), false);
+    assert.equal(JSON.stringify(options.headers).includes(THREAD), false);
     assert.equal(options.headers['x-flightdeck-pg-workspace-id'], WS);
     return new Response(bytes);
   } });
-  const run = () => main(['flightdeck', 'attachment', 'download', JOB, '--message', THREAD, '--workspace', WS,
+  const run = () => main(['flightdeck', 'attachment', 'download', JOB, '--message', THREAD.toUpperCase(), '--workspace', WS,
     '--out', path, '--json', '--bot-crypto'], { env: env(), runHost: args => runHost(args, h.io), spawnLegacy: () => assert.fail() });
   for (const key of ['id', 'workspace_id', 'attachments']) {
     const saved = message[key];
@@ -470,5 +474,24 @@ test('prefixed attachment checks canonical membership before signed storage and 
   assert.equal(statSync(path).mode & 0o777, 0o600);
   assert.notEqual(await run(), 0);
   assert.deepEqual(readFileSync(path), bytes);
-  assert.deepEqual(seen.filter(req => req.op === 'sign_nip98').map(req => req.url), urls);
+  const requests = seen.filter(req => req.op === 'sign_nip98');
+  assert.deepEqual(requests.map(req => req.url), urls);
+  for (const req of requests) {
+    if (req.url.endsWith('/content')) assert.equal(req.source_message_id, THREAD);
+    else assert.equal(Object.hasOwn(req, 'source_message_id'), false);
+  }
+});
+
+test('host binds source message metadata to canonical attachment GETs only', () => {
+  const content = ORIGIN + '/api/v4/storage/' + JOB + '/content';
+  const sign = (sourceMessageId, url = content, method = 'GET') => nip98Request({
+    created_at: 1, tags: [['u', url], ['method', method]],
+  }, { origin: ORIGIN }, { sourceMessageId });
+  for (const id of [undefined, null, 'invalid', THREAD.toUpperCase()]) {
+    assert.throws(() => sign(id), { code: 'operation_denied' });
+  }
+  for (const url of [content + '?q=x', content.replace(JOB, 'invalid'), ORIGIN + '/other']) {
+    assert.throws(() => sign(THREAD, url), { code: 'operation_denied' });
+  }
+  assert.throws(() => sign(THREAD, content, 'DELETE'), { code: 'operation_denied' });
 });

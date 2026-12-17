@@ -459,6 +459,7 @@ const OPERATIONS = {
       if (!attachment) throw remoteError('attachment_not_found', 'Object is not attached to the specified workspace message');
       const { response } = await r.http.request('GET', `/api/v4/storage/${storageObjectId}/content`, {
         raw: true, accept: '*/*', workspaceId,
+        ...(r.ctx.signer === 'host-bridge' ? { sourceMessageId: messageId } : {}),
       });
       const bytes = Buffer.from(await response.arrayBuffer());
       const sha256 = createHash('sha256').update(bytes).digest('hex');

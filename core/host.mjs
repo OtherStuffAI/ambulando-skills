@@ -19,7 +19,7 @@
 //
 // Operations used here:
 //   hello        → agent, device, session routing context, operations, expires_at
-//   sign_nip98   {method,url,body_sha256,created_at} → {authorization, app_npub}
+//   sign_nip98   {method,url,body_sha256,created_at,source_message_id?} → {authorization, app_npub}
 //                The host signs kind 27235 with exactly [u, method, payload?] at created_at.
 //   sign_message {workspace_id,channel_id,thread_id?,message_id?,revision?,mentions_sha256?,
 //                 body,created_at} → {event}
@@ -223,7 +223,7 @@ function requireCreatedAt(unsigned) {
 }
 
 /** Translate an unsigned NIP-98 event into a `sign_nip98` request, enforcing the session origin locally first. */
-export function nip98Request(unsigned, context) {
+export function nip98Request(unsigned, context, { sourceMessageId } = {}) {
   if ((unsigned.content ?? '') !== '') throw hostError('operation_denied', 'NIP-98 events have empty content');
   const tags = tagMap(unsigned.tags, ['u', 'method', 'payload']);
   const order = (unsigned.tags ?? []).map(tag => tag[0]).join(',');
@@ -238,7 +238,16 @@ export function nip98Request(unsigned, context) {
   const payload = tags.get('payload') ?? null;
   if (payload !== null && !HEX64.test(payload)) throw hostError('operation_denied', 'payload tag must be a sha256 hex digest');
   if (BODY_METHODS.has(method) && payload === null) throw hostError('operation_denied', `${method} requests must carry a payload hash`);
-  return { method, url: tags.get('u'), body_sha256: payload, created_at: requireCreatedAt(unsigned) };
+  const fields = { method, url: tags.get('u'), body_sha256: payload, created_at: requireCreatedAt(unsigned) };
+  const storage = /^\/api\/v4\/storage\/([^/]+)\/content$/.exec(url.pathname);
+  if (storage || sourceMessageId !== undefined) {
+    if (!storage || method !== 'GET' || payload !== null || fields.url !== url.origin + url.pathname) {
+      throw hostError('operation_denied', 'Attachment signing requires a canonical storage content GET');
+    }
+    requireIdOr(storage[1], 'storage object');
+    fields.source_message_id = requireIdOr(sourceMessageId, 'source message');
+  }
+  return fields;
 }
 
 /** Translate an unsigned PG chat content signature (kind 33358) into a `sign_message` request. */
@@ -302,12 +311,12 @@ function decodeAuthorization(header) {
  */
 export function hostSignEvent(config, hello, { request = bridgeRequest, requestOptions } = {}) {
   const { context } = hello;
-  return async function signEvent(unsigned) {
+  return async function signEvent(unsigned, metadata) {
     if (!unsigned || typeof unsigned !== 'object') throw hostError('operation_denied', 'signEvent requires an event');
     if (unsigned.pubkey !== undefined && unsigned.pubkey !== config.agentPubkey) throw hostError('operation_denied', 'event pubkey is not the host agent key');
     const event = { ...unsigned, pubkey: config.agentPubkey, content: unsigned.content ?? '', tags: unsigned.tags ?? [] };
     if (event.kind === NIP98_KIND) {
-      const reply = await request(config, 'sign_nip98', nip98Request(event, context), requestOptions);
+      const reply = await request(config, 'sign_nip98', nip98Request(event, context, metadata), requestOptions);
       if (reply.app_npub !== undefined && reply.app_npub !== context.app_npub) throw hostError('signer_invalid', 'host bridge signed for a different app');
       return checkSignedEvent(decodeAuthorization(reply.authorization), event, config.agentPubkey);
     }
