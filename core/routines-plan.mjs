@@ -892,6 +892,8 @@ export function buildRoutineBatchOps(plan, {
   if (!plan.base) {
     const routineFields = { name: plan.name, description: plan.summary };
     if (plan.schedule) {
+      // The manifest defaults to active. Authoring does not enable scheduling.
+      routineFields.state = 'paused';
       routineFields.max_concurrent_runs = plan.payload.max_concurrent_runs;
       routineFields.missed_schedule = plan.payload.missed_schedule;
     }

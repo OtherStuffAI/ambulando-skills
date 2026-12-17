@@ -146,7 +146,7 @@ Compatibility limits:
   unknown `config_json` fields and extra triggers, fail closed on unsupported
   step/trigger kinds or invalid dependency graphs,
   and return native references (`@[Routine Name](mention:routine:<uuid>)`).
-  Human and agent editions require no review. Saving a version never assigns
+  Human and agent editions require no review. New scheduled Routines start paused. Saving a version never assigns
   execution or enables scheduling. List and show report `approval_required: false`
   in place of `approved` and `decision_id`. Historical records remain in NStack.
 - Commands listed as planned in `commands --json` (`agents list`,

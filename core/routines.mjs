@@ -699,7 +699,7 @@ export function routinesHelp(prog = 'ambulando-cli') {
     '  - `create` proposes an immutable edition by default (use --draft for an unproposed draft).',
     '  - `edit <routine-id>` reads the current version, preserves unknown config_json fields and extra triggers,',
     '    increments version_no, and creates a new version.',
-    '  - Human and agent editions need no review. Saving never assigns a device or enables a schedule.',
+    '  - Human and agent editions need no review. New schedules start paused. Saving never assigns execution.',
     '  - Every routine reference uses the canonical tag: @[Routine Name](mention:routine:<routine-uuid>).',
   ].join('\n');
 }
@@ -862,7 +862,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
           throw new RoutinePlanError('stale_version', 'base routine version is stale, missing, or not editable');
         }
         existingRoutineRow = await client.getRow('routines', draft.base.routine);
-        if (!existingRoutineRow || existingRoutineRow.deleted_at != null
+        if (!existingRoutineRow || existingRoutineRow.deleted_at != null || existingRoutineRow.state === 'archived'
           || existingRoutineRow.workspace_id !== client.workspaceId || existingRoutineRow.container_id !== prior.container_id) {
           throw new RoutinePlanError('stale_version', 'base routine is missing, deleted or outside the requested scope');
         }
@@ -894,6 +894,9 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         versionId: textFlag(flags, 'version'),
         channel: textFlag(flags, 'channel') ?? null,
       });
+      if (loaded.routineRow.state === 'archived') {
+        throw new RoutinePlanError('stale_version', 'archived routines cannot be changed');
+      }
       if (!['draft', 'proposed'].includes(loaded.versionRow.state)) {
         throw new RoutinePlanError('stale_version', `version state "${loaded.versionRow.state}" cannot be proposed`);
       }
@@ -927,6 +930,9 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         versionId: textFlag(flags, 'base_version') ?? textFlag(flags, 'version'),
         channel: textFlag(flags, 'channel') ?? null,
       });
+      if (loaded.routineRow.state === 'archived') {
+        throw new RoutinePlanError('stale_version', 'archived routines cannot be changed');
+      }
       if (!['draft', 'proposed'].includes(loaded.versionRow.state)) {
         throw new RoutinePlanError('stale_version', `version state "${loaded.versionRow.state}" is not editable`);
       }

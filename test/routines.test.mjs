@@ -481,7 +481,7 @@ test('old pending edition can be edited without activating a paused schedule or 
   assert.equal(created.ok, true);
   const id = created.routine_id;
   const row = mock.tables.routines.get(id);
-  row.state = 'paused';
+  assert.equal(row.state, 'paused', 'override the active manifest default');
   const pending = await run('show', id);
   assert.equal(pending.version.state, 'proposed');
   assert.equal(pending.approval_required, false);
@@ -493,6 +493,11 @@ test('old pending edition can be edited without activating a paused schedule or 
   assert.deepEqual(mock.forbiddenTablesWritten, []);
 
   const shown = await run('show', id);
+  mock.tables.routines.get(id).state = 'archived';
+  assert.equal((await run('edit', id, '--name', 'Archived')).error.code, 'stale_version');
+  assert.equal((await run('propose', id)).error.code, 'stale_version');
+  assert.equal((await run('show', id)).routine.state, 'archived');
+  assert.equal((await run('create', '--draft-json', JSON.stringify(shown.draft))).error.code, 'stale_version');
   mock.tables.routines.get(id).deleted_at = '2026-12-17T00:00:00Z';
   assert.equal((await run('edit', id, '--name', 'Deleted')).error.code, 'not_found');
   const retry = await run('create', '--draft-json', JSON.stringify({ ...shown.draft, base: shown.base }));
