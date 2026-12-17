@@ -276,3 +276,17 @@ test('commands are self-describing', async () => {
   const names = remoteCommands().map((c) => c.name);
   for (const name of ['chat send', 'chat reply', 'thread read', 'tasks create', 'docs update', 'files download', 'sync', 'search']) assert.ok(names.includes(name), name);
 });
+
+test('positional channel and thread IDs override defaults and reject conflicting flags', async () => {
+  const { ctx, server } = await setup({
+    [`GET ${P}/channels/${CH}/messages`]: () => ({ body: { messages: [] } }),
+    [`GET ${P}/channels/${CH}`]: () => ({ body: { id: CH } }),
+  });
+  try {
+    assert.equal((await remote(['thread', 'read', TH], { ...ctx, thread: MSG })).ok, true);
+    assert.equal(server.requests[0].query.thread_id, TH);
+    assert.equal((await remote(['channel', 'show', CH], { ...ctx, channel: MSG })).id, CH);
+    assert.equal((await remote(['thread', 'read', TH, '--thread', MSG], ctx)).error.code, 'invalid_argument');
+    assert.equal(server.requests.length, 2);
+  } finally { await server.close(); }
+});

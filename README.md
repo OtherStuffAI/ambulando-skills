@@ -129,7 +129,8 @@ Standalone usage notes:
 Compatibility limits:
 
 - `ambulando-cli flightdeck <command>` (and `ambulando flightdeck <command>` on
-  older installs) always runs the bundled client unchanged. An Autopilot checkout
+  older installs) uses the same helper in Mac host jobs, including for attachment downloads.
+  Outside host jobs the prefix runs the bundled client unchanged. An Autopilot checkout
   still needs the prefix: `bun clis/wingman.ts flightdeck <command>`.
 - The bundled client's own help text still shows `ambulando flightdeck …` usage.
   The same commands work without the prefix.

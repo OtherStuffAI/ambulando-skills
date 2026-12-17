@@ -1,8 +1,8 @@
 // Ambulando Core: standalone NStack operations for the CLI.
 // NStack stays authoritative: every mutation is a signed request; local storage is a cache for reads.
 import { createHash } from 'node:crypto';
-import { open, readFile, stat } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import { buildMessageSignature, npubToHex, remoteError } from './remote-nostr.mjs';
 import { RemoteHttp, requireId } from './remote-http.mjs';
 import { sqlLiteral, syncStatus, syncWorkspace } from './remote-sync.mjs';
@@ -440,6 +440,38 @@ const OPERATIONS = {
       });
     },
   },
+  'attachment download': {
+    summary: 'Download a verified message attachment to a new path (--message, --out)',
+    async run(r, f, [id]) {
+      const workspaceId = r.workspace(f);
+      if (r.ctx.signer === 'host-bridge' && workspaceId !== r.ctx.workspace) {
+        throw remoteError('workspace_denied', 'Attachment workspace differs from the host job');
+      }
+      const messageId = requireId(text(f, 'message', { required: true }), 'message');
+      const storageObjectId = requireId(id, 'storage-object');
+      const outPath = text(f, 'out', { required: true });
+      // Membership must come from a fresh signed read, never the local cache.
+      const source = await r.http.request('GET', `${r.ws(f)}/messages/${messageId}`);
+      const message = source?.message;
+      const attachment = message?.id === messageId && message.workspace_id === workspaceId
+        && Array.isArray(message.attachments) && message.attachments.find(item =>
+          (item?.storage_object_id ?? item?.storageObjectId ?? item?.object_id) === storageObjectId);
+      if (!attachment) throw remoteError('attachment_not_found', 'Object is not attached to the specified workspace message');
+      const { response } = await r.http.request('GET', `/api/v4/storage/${storageObjectId}/content`, {
+        raw: true, accept: '*/*', workspaceId,
+      });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      if ((attachment.sha256_hex != null && String(attachment.sha256_hex).toLowerCase() !== sha256)
+          || (attachment.size_bytes != null && attachment.size_bytes !== bytes.length)) {
+        throw remoteError('integrity_mismatch', 'Attachment hash or size mismatch');
+      }
+      await mkdir(dirname(outPath), { recursive: true, mode: 0o700 });
+      await writeFile(outPath, bytes, { flag: 'wx', mode: 0o600 });
+      return { workspaceId, messageId, storageObjectId, outPath, sizeBytes: bytes.length, sha256,
+        contentType: response.headers.get('content-type') ?? 'application/octet-stream' };
+    },
+  },
   'files download': {
     summary: 'Download file bytes to a new path (--out); refuses to overwrite',
     async run(r, f, [id]) {
@@ -553,6 +585,15 @@ export async function remote(args, ctx) {
     }
     const found = resolve(positionals);
     if (!found) throw remoteError('unknown_command', `unsupported command: ${positionals.join(' ') || '(none)'}`);
+    // Legacy positional routing must not silently read the session default.
+    if (found.rest.length && ['channel show', 'thread read', 'thread show'].includes(found.name)) {
+      const field = positionals[0];
+      const id = requireId(found.rest[0], field);
+      if (flags[field] !== undefined && requireId(flags[field], field) !== id) {
+        throw remoteError('invalid_argument', `Conflicting ${field} IDs`);
+      }
+      flags[field] = id;
+    }
     const r = new Remote(ctx);
     const result = await OPERATIONS[found.name].run(r, flags, found.rest);
     if (found.name === 'sync' && result?.status !== 'current') {

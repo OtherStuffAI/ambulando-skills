@@ -89,6 +89,8 @@ ambulando-cli task show <task-id> --workspace <workspace-id> --json
 ambulando-cli task comments <task-id> --workspace <workspace-id> --json
 ```
 
+In a Mac host job use `ambulando-cli context --json` and read `context.workspace_id`, `channel_id` and `thread_id` when present. Check the `host-bridge` handler in `ambulando-cli commands --json`. The optional `flightdeck` prefix uses the same helper on current builds. If an older prefixed command asks for a Tower URL, check unprefixed context first. Keep the helper identity, report unsupported operations and never retry uncertain writes or supply broker credentials. Use `ambulando-cli attachment download <storage-object-id> --message <message-id> --workspace <workspace-id> --out <new-path> --json` for message images.
+
 In an Autopilot checkout or an older install, the same operations take the `flightdeck` prefix (`bun clis/wingman.ts flightdeck context --json`). The removed `wingman.ts board` path is not a fallback. If `ambulando-cli commands --json` lacks an operation, use a NIP-98 signed typed Tower route under `/api/v4/flightdeck-pg`. Record a missing typed route as a product gap; do not revive Yoke or encrypted-record board tooling.
 
 Read [references/agent-direct-and-supervision.md](references/agent-direct-and-supervision.md) before handling Agent Direct implementation, creating task-backed work from chat, supervising another session, or changing session goal/next-action metadata.

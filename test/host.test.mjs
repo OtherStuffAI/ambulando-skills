@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -410,7 +410,10 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     child.on('close', code => resolvePromise({ code, stdout, stderr }));
   });
   try {
-    let r = await run(['query', '--json', 'SELECT id FROM tasks ORDER BY id']);
+    let r = await run(['flightdeck', 'context', '--json', '--bot-crypto']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).context.workspace_id, WS);
+    r = await run(['query', '--json', 'SELECT id FROM tasks ORDER BY id']);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout).rows, [{ id: 't-bound' }]);
     r = await run(['search', 'zebra']);
@@ -427,4 +430,45 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     assert.deepEqual(seen.map(x => x.op).filter(op => op !== 'hello'), [], 'no signing was requested');
     assert.ok(!existsSync(join(root, 'identities', agent.npub, 'vault')), 'no local key material was created');
   } finally { rmSync(root, { recursive: true, force: true }); reset(); }
+});
+
+test('prefixed attachment checks canonical membership before signed storage and writes only verified bytes', async () => {
+  reset();
+  const { main } = await import('../core/router.mjs');
+  const path = join(dir, 'private', 'image');
+  const bytes = Buffer.from([255, 0, 42]);
+  const attachment = { storage_object_id: JOB, sha256_hex: sha256Hex(bytes), size_bytes: bytes.length };
+  const message = { workspace_id: WS, id: THREAD, attachments: [attachment] };
+  const urls = [];
+  const h = io({ fetch: async (url, options) => {
+    urls.push(url);
+    assert.match(options.headers.authorization, /^Nostr /);
+    if (url === ORIGIN + '/api/v4/flightdeck-pg/workspaces/' + WS + '/messages/' + THREAD) {
+      return Response.json({ message });
+    }
+    assert.equal(url, ORIGIN + '/api/v4/storage/' + JOB + '/content');
+    assert.equal(options.headers['x-flightdeck-pg-workspace-id'], WS);
+    return new Response(bytes);
+  } });
+  const run = () => main(['flightdeck', 'attachment', 'download', JOB, '--message', THREAD, '--workspace', WS,
+    '--out', path, '--json', '--bot-crypto'], { env: env(), runHost: args => runHost(args, h.io), spawnLegacy: () => assert.fail() });
+  for (const key of ['id', 'workspace_id', 'attachments']) {
+    const saved = message[key];
+    message[key] = key === 'attachments' ? [] : CHANNEL;
+    assert.notEqual(await run(), 0);
+    message[key] = saved;
+  }
+  assert.equal(urls.length, 3);
+  for (const key of ['size_bytes', 'sha256_hex']) {
+    const saved = attachment[key];
+    attachment[key] = 0;
+    assert.notEqual(await run(), 0);
+    assert.equal(existsSync(path), false);
+    attachment[key] = saved;
+  }
+  assert.equal(await run(), 0, JSON.stringify(h));
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.notEqual(await run(), 0);
+  assert.deepEqual(readFileSync(path), bytes);
+  assert.deepEqual(seen.filter(req => req.op === 'sign_nip98').map(req => req.url), urls);
 });

@@ -109,7 +109,7 @@ const CORE_REMOTE_DEFAULT = ['service', 'workspaces list', 'me', 'scopes list', 
   'threads list', 'thread show', 'thread read', 'message show', 'chat send', 'chat reply', 'chat edit', 'tasks list',
   'tasks show', 'tasks create', 'tasks update', 'tasks state', 'tasks comment', 'tasks comments', 'docs list', 'docs show',
   'docs create', 'docs update', 'docs comment', 'docs comments', 'files list', 'files show', 'files upload',
-  'files download', 'approvals list', 'search', 'sync', 'sync status',
+  'files download', 'attachment download', 'approvals list', 'search', 'sync', 'sync status',
   ...ROUTINE_SUBCOMMANDS.map(([name]) => name)];
 // Local Core runtime commands (core/runtime.mjs `commands`). Used when the runtime cannot be loaded.
 const RUNTIME_DEFAULT = [
@@ -458,7 +458,7 @@ function helpText(prog, inventory, mode) {
   }
   lines.push(skillsHelp(prog), '',
     'Singular and plural nouns are interchangeable (task show = tasks show). --mentions and --mentions-json are aliases.',
-    `In a managed session, --as <npub> selects the standalone identity. "${prog} ${FD} <command>" runs the bundled client unchanged.`,
+    `In a managed session, --as <npub> selects the standalone identity. "${prog} ${FD} <command>" uses the Mac bridge in host jobs and the bundled client elsewhere.`,
     `Machine-readable: ${prog} commands --json, ${prog} capabilities --json, ${prog} help --json.`);
   return lines.join('\n');
 }
@@ -493,6 +493,13 @@ export async function main(args, io = {}) {
     return EXIT_BY_CODE[code] ?? EXIT.error;
   };
   try {
+    const mode = detectMode(env, args);
+    // A compatibility prefix must never switch a helper-bound job to Bun.
+    if (mode.mode === MODES.host && args[0] === FD) {
+      args = args.slice(1);
+      if (args.includes('--help') || args.includes('-h')) args = ['help'];
+      if ([FD, 'skills'].includes(args[0])) return fail('Unsupported Flight Deck command', 'unknown_command');
+    }
     const [first, second] = args;
     if (first === '--version' || first === '-V') { out(readJson(join(root, 'package.json')).version); return 0; }
     if (!(io.nodeSupported ?? nodeSupported)()) {
@@ -500,7 +507,6 @@ export async function main(args, io = {}) {
     }
     const runtimeLoader = io.loadRuntime ?? loadRuntime;
     const bunVersion = () => (io.bunVersion ?? defaultBunVersion)();
-    const mode = detectMode(env, args);
     const inventory = async () => {
       const runtime = await runtimeLoader().catch(() => null);
       return commandInventory({ runtimeCommands: runtime?.commands, coreRemote: io.coreRemote ?? await defaultCoreRemote() });
@@ -576,7 +582,10 @@ export async function main(args, io = {}) {
 
     // 1. Mac host bridge: the helper signs; nothing falls back to a local identity.
     if (mode.mode === MODES.host) {
-      if (flagValue(args, '--as') !== undefined) {
+      if (args.some(arg => arg === '--key' || arg.startsWith('--key='))) {
+        return fail('--key is refused inside a Mac host bridge job.', 'host_bridge_only');
+      }
+      if (args.some(arg => arg === '--as' || arg.startsWith('--as='))) {
         return fail('--as is refused inside a Mac host bridge job: the job runs only as its helper-signed agent.', 'host_bridge_only');
       }
       if (first === 'host') return (io.runHost ?? defaultRunHost)(args, { env });

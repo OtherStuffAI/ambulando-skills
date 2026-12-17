@@ -66,12 +66,13 @@ export class RemoteHttp {
   }
 
   /** Signed request. `body` undefined sends no body; for POST/PUT/PATCH an empty string body is signed. */
-  async request(method, path, { query, body, raw = false, accept = 'application/json' } = {}) {
+  async request(method, path, { query, body, raw = false, workspaceId, accept = 'application/json' } = {}) {
     const url = buildUrl(this.origin, path, query);
     const bodyText = body === undefined ? (['POST', 'PUT', 'PATCH'].includes(method) ? '' : undefined) : typeof body === 'string' ? body : JSON.stringify(body);
     const headers = { accept, authorization: await this.authorization(url, method, bodyText) };
     if (bodyText !== undefined && bodyText !== '') headers['content-type'] = 'application/json';
     if (this.appNpub) headers['x-flightdeck-pg-app-npub'] = this.appNpub;
+    if (workspaceId) headers['x-flightdeck-pg-workspace-id'] = requireId(workspaceId, 'workspace');
     let response;
     try {
       response = await this.fetch(url, {

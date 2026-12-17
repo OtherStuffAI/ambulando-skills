@@ -421,3 +421,15 @@ test('joins: Core `session start|show|end` is not mistaken for the bundled `sess
   assert.equal(await main(['session', 'queue', 'list'], managed.io), 0);
   assert.deepEqual(managed.legacy, [['session', 'queue', 'list']]);
 });
+
+test('flightdeck stays on the Mac bridge even with broker variables', async () => {
+  const h = routed({ env: BRIDGE });
+  for (const args of [['--help'], ['task', 'comment', 'id', '--help'], ['context', '--json', '--bot-crypto'], ['thread', 'read', 'id'], ['task', 'show', 'id']]) {
+    assert.equal(await main(['flightdeck', ...args], h.io), 0);
+  }
+  assert.deepEqual(h.host, [['host', 'context', '--json', '--bot-crypto'], ['thread', 'read', 'id'], ['tasks', 'show', 'id']]);
+  for (const args of [['context', '--key=x'], ['context', '--as=x'], ['context', '--as'], ['identities', 'list'], ['flightdeck', 'context']]) {
+    assert.notEqual(await main(['flightdeck', ...args], h.io), 0);
+  }
+  assert.deepEqual(h.legacy, []);
+});
