@@ -8,7 +8,7 @@
 //   - Verifies standard workspace encryption mode and manifest v6 digest before reads/writes.
 //   - Preserves unknown `config_json` fields and extra triggers across edit round-trips.
 //   - Fails closed on unsupported step/trigger kinds, cycles, broken references, and stale versions.
-//   - Never writes `routine_decisions`, `routine_assignments`, or `/execution` assignments (no approval bypass).
+//   - Never writes `routine_decisions`, `routine_assignments`, or `/execution` assignments.
 //   - Returns native references `@[<Name>](mention:routine:<uuid>)`.
 import { readFile } from 'node:fs/promises';
 import {
@@ -37,13 +37,13 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_APP_NPUB = 'npub1hd37reqgfcnz3pvzj4grknd2nkzc94p9ercmunrxx22razr2rfxsw6dns5';
 
 export const ROUTINE_SUBCOMMANDS = Object.freeze([
-  ['routines list', 'List channel or workspace routines with approval state and native links'],
+  ['routines list', 'List channel or workspace routines with version state and native links'],
   ['routines show', 'Show one routine definition, latest version, unknown-field-preserving draft and preview'],
-  ['routines validate', 'Validate a routine definition locally (no network or approval required)'],
+  ['routines validate', 'Validate a routine definition locally (no network required)'],
   ['routines preview', 'Preview execution waves, parallel branches, joins and resolved step inputs'],
   ['routines create', 'Create a routine (proposed by default, or --draft) and return its native reference'],
-  ['routines edit', 'Edit an existing routine as the next version while preserving unknown fields and approvals'],
-  ['routines propose', 'Create or promote a routine version into an immutable reviewable edition'],
+  ['routines edit', 'Edit an existing routine as the next version while preserving unknown fields and extra triggers'],
+  ['routines propose', 'Create or promote a routine version into an immutable edition'],
   ['routines runs', 'Inspect routine run history, per-step results and errors'],
 ]);
 
@@ -273,8 +273,7 @@ export function verifyRoutinesProfile(profile) {
     && read?.verified === true
     && String(read?.version) === ROUTINES_MANIFEST_VERSION
     && read?.selection === 'x-nstack-app-data-manifest-version'
-    && features.includes('atomic_batch')
-    && features.includes('channel_approval_v1');
+    && features.includes('atomic_batch');
   if (!okHeader) {
     throw new RoutinePlanError('profile_unavailable', 'NStack workspace does not expose verified Ambulando Routines manifest v6');
   }
@@ -610,18 +609,11 @@ async function fetchRoutineRecord(client, routineId, { versionId = null, channel
     }
   }
 
-  const decisions = await client.queryAll('routine_decisions', {
-    where: [{ column: 'version_id', op: 'eq', value: selectedVersion.id }],
-  });
-  const matchingDecision = decisions.find(d => d.payload_sha256 === plan.definitionSha256) ?? null;
-
   return {
     routineRow,
     versionRow: selectedVersion,
     allVersions: versions,
     plan,
-    approved: Boolean(matchingDecision),
-    decision: matchingDecision,
   };
 }
 
@@ -706,7 +698,8 @@ export function routinesHelp(prog = 'ambulando-cli') {
     '  - Or use --name --summary --device --agent --prompt [--time 06:00 --timezone UTC] for a single-agent routine.',
     '  - `create` proposes an immutable edition by default (use --draft for an unproposed draft).',
     '  - `edit <routine-id>` reads the current version, preserves unknown config_json fields and extra triggers,',
-    '    increments version_no, and creates a fresh unapproved version (never bypasses human approval).',
+    '    increments version_no, and creates a new version.',
+    '  - Human and agent editions need no review. Saving never assigns a device or enables a schedule.',
     '  - Every routine reference uses the canonical tag: @[Routine Name](mention:routine:<routine-uuid>).',
   ].join('\n');
 }
@@ -785,19 +778,14 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
     if (sub === 'list') {
       const channelFilter = textFlag(flags, 'channel') ?? (flags.all ? null : (remoteCtx?.channel ?? null));
       const stateFilter = textFlag(flags, 'state');
-      const [routines, versions, decisions] = await Promise.all([
+      const [routines, versions] = await Promise.all([
         client.queryAll('routines'),
         client.queryAll('routine_versions'),
-        client.queryAll('routine_decisions'),
       ]);
       const versionsByRoutine = new Map();
       for (const v of versions) {
         if (!versionsByRoutine.has(v.routine_id)) versionsByRoutine.set(v.routine_id, []);
         versionsByRoutine.get(v.routine_id).push(v);
-      }
-      const decisionByVersion = new Map();
-      for (const d of decisions) {
-        decisionByVersion.set(d.version_id, d);
       }
       const filtered = routines
         .filter(r => (!channelFilter || r.container_id === normalizeUuid(channelFilter, 'channel')))
@@ -805,8 +793,6 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         .map(r => {
           const rVersions = (versionsByRoutine.get(r.id) ?? []).sort((a, b) => (b.version_no ?? 0) - (a.version_no ?? 0));
           const latest = rVersions[0] ?? null;
-          const decision = latest ? decisionByVersion.get(latest.id) : null;
-          const approved = Boolean(decision && latest && decision.payload_sha256 === latest.definition_sha256);
           return {
             id: r.id,
             name: r.name,
@@ -818,8 +804,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
             latest_version_id: latest?.id ?? null,
             latest_version_no: latest?.version_no ?? null,
             latest_state: latest?.state ?? null,
-            approved,
-            decision_id: approved ? decision.id : null,
+            approval_required: false,
             max_concurrent_runs: r.max_concurrent_runs,
             missed_schedule: r.missed_schedule,
             updated_at: r.updated_at,
@@ -842,8 +827,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         routine: loaded.routineRow,
         version: loaded.versionRow,
         versions_count: loaded.allVersions.length,
-        approved: loaded.approved,
-        decision_id: loaded.decision?.id ?? null,
+        approval_required: false,
         base: { routine: loaded.plan.routine, version: loaded.plan.version, number: loaded.plan.number },
         mention: loaded.plan.mention,
         definition_sha256: loaded.plan.definitionSha256,
@@ -878,6 +862,10 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
           throw new RoutinePlanError('stale_version', 'base routine version is stale, missing, or not editable');
         }
         existingRoutineRow = await client.getRow('routines', draft.base.routine);
+        if (!existingRoutineRow || existingRoutineRow.deleted_at != null
+          || existingRoutineRow.workspace_id !== client.workspaceId || existingRoutineRow.container_id !== prior.container_id) {
+          throw new RoutinePlanError('stale_version', 'base routine is missing, deleted or outside the requested scope');
+        }
       }
 
       const plan = buildRoutinePlan(draft, { channel, defaultAgent, proposed });
@@ -895,7 +883,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         mention: plan.mention,
         definition_sha256: plan.definitionSha256,
         permissions_sha256: plan.permissionsSha256,
-        approval_required: true,
+        approval_required: false,
         preview: previewRoutine(plan),
       };
     }
@@ -927,7 +915,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         mention: nextPlan.mention,
         definition_sha256: nextPlan.definitionSha256,
         permissions_sha256: nextPlan.permissionsSha256,
-        approval_required: true,
+        approval_required: false,
         preserved_unknown_fields: true,
         preview: previewRoutine(nextPlan),
       };
@@ -972,7 +960,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         mention: nextPlan.mention,
         definition_sha256: nextPlan.definitionSha256,
         permissions_sha256: nextPlan.permissionsSha256,
-        approval_required: true,
+        approval_required: false,
         preserved_unknown_fields: true,
         preview: previewRoutine(nextPlan),
       };

@@ -277,7 +277,7 @@ POST /api/v4/flightdeck-pg/workspaces/:workspaceId/docs/:docId/comments
 
 ## Routines authoring and editing
 
-When asked to create, inspect, validate, preview, or edit a Routine, read [routines-authoring.md](references/routines-authoring.md) and use `ambulando-cli routines` (`validate`, `preview`, `list`, `show`, `create`, `edit`, `propose`, `runs`). Produce the same canonical v6 definition used by the visual builder, preserve unknown configuration fields and approvals (never self-approve or bypass human review), and return the native Routine link `@[Routine Name](mention:routine:<routine-uuid>)`.
+When asked to create, inspect, validate, preview, or edit a Routine, read [routines-authoring.md](references/routines-authoring.md) and use `ambulando-cli routines` (`validate`, `preview`, `list`, `show`, `create`, `edit`, `propose`, `runs`). Produce the same canonical v6 definition used by the visual builder, preserve unknown configuration fields and existing schedule state (human and agent editions need no review), and return the native Routine link `@[Routine Name](mention:routine:<routine-uuid>)`.
 
 ## Mentions And Links
 

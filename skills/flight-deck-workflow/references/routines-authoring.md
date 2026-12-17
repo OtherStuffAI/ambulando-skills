@@ -5,13 +5,13 @@ Use the bundled `ambulando-cli routines` commands when a user asks an agent to c
 ## Core rules
 
 - **Never generate a chat prompt template** (no `routine_validate`/`routine_propose` instructions or raw device UUIDs in human-facing replies). Author and validate the Routine through the CLI, then return its native reference: `@[Routine Name](mention:routine:<routine-uuid>)`.
-- **Never bypass approvals.** Routine CLI commands never write `routine_decisions`, `routine_assignments`, or `/execution` assignments. Every created or edited version requires human review and approval in Ambulando before scheduled or manual execution.
+- **Keep execution separate.** Human and agent editions need no review or setting. Existing pending `proposed` editions, including Security Review, can be used directly without resaving. A draft still needs promotion. The CLI never writes decisions, execution assignments or schedule enablement. The device in the definition identifies the intended target. Execution still requires permissions, an enrolled device, an explicit valid assignment and verified edition integrity. Respect revocation, pause and deletion. Never enable a dormant schedule or reassign on edit.
 - **Preserve unknown configuration on edit.** Always use `ambulando-cli routines edit <routine-id>` (or pass the verified `base` from `routines show <routine-id>`). Editing preserves unknown keys inside `step.config_json` and `trigger.config_json`, extra triggers (`api`, `nstack_event`, `routine`), and untouched steps while incrementing `version_no` and recomputing canonical digests.
 - **Fail closed on unsupported types and invalid graphs.** Only supported step kinds (`agent` for authoring; existing `function` and v6 action steps preserved on round-trip) and supported trigger kinds (`manual`, `schedule`, `nstack_event`, `api`, `routine`) are accepted. Cycles, missing dependencies, and broken `<step_key>.result` bindings are rejected.
 
 ## Commands
 
-Validate and preview locally (no network or approval required):
+Validate and preview locally (no network required):
 
 ```sh
 ambulando-cli routines validate --file <draft.json> --channel <channel-id> --json
@@ -34,7 +34,7 @@ ambulando-cli routines create \
   --time 06:00 --timezone UTC --json
 ```
 
-Create a multi-step sequential, parallel fan-out, or multi-upstream join Routine from a JSON draft (pass `--draft` to omit `routine_editions`, or omit `--draft` to propose immediately for review):
+Create a multi-step sequential, parallel fan-out, or multi-upstream join Routine from a JSON draft (pass `--draft` to omit `routine_editions`, or omit `--draft` to save an immutable edition immediately):
 
 ```sh
 ambulando-cli routines create --channel <channel-id> --file <draft.json> --json
@@ -68,4 +68,4 @@ After creating or editing a Routine, confirm the returned `routine_id`, `version
 @[Daily repo review](mention:routine:<routine-uuid>)
 ```
 
-State clearly that the new version (`v<N>`) is ready for review and approval in Ambulando; never claim it is already approved or running.
+Report the saved version (`v<N>`) as draft or proposed. Only report assignment, schedule enablement or runs when independently verified.

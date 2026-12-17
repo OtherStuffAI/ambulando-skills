@@ -144,8 +144,11 @@ Compatibility limits:
   authors and round-trips canonical NStack App Data v5 (manifest v6) Routine
   definitions shared with the Mac and Android visual builders. Edits preserve
   unknown `config_json` fields and extra triggers, fail closed on unsupported
-  step/trigger kinds or invalid dependency graphs, never bypass human approvals,
+  step/trigger kinds or invalid dependency graphs,
   and return native references (`@[Routine Name](mention:routine:<uuid>)`).
+  Human and agent editions require no review. Saving a version never assigns
+  execution or enables scheduling. List and show report `approval_required: false`
+  in place of `approved` and `decision_id`. Historical records remain in NStack.
 - Commands listed as planned in `commands --json` (`agents list`,
   `artefacts create`, `canvas read`, `triggers list`) exit 69 with
   `not_implemented`.

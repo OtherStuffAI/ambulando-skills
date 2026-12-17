@@ -1,5 +1,5 @@
 // Ambulando Routines v6 canonical planner, validator, round-trip codec, and previewer.
-// Pure functions: no I/O, no signing, no approval bypass.
+// Pure functions: no I/O, no signing, no execution.
 // Shared byte-exact canonical JSON & SHA-256 digest contract with NStack App Data v5
 // (manifest v6), Mac AmbulandoCore/AmbulandoLocalAgent, and Android.
 import { createHash, randomUUID } from 'node:crypto';
@@ -873,7 +873,7 @@ export function applyRoutineEdit(existingPlan, patch, {
 
 /**
  * Produce the atomic NStack App Data v5 `/batch` operations for creating or editing a Routine.
- * NEVER inserts `routine_decisions` or `routine_assignments` (no approval bypass).
+ * NEVER inserts `routine_decisions` or `routine_assignments`.
  */
 export function buildRoutineBatchOps(plan, {
   existingRoutineRow = null,

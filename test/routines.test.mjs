@@ -1,5 +1,5 @@
 // Ambulando Routines v6 CLI tests: canonical digests, shared fixture parity, DAG validation,
-// unknown-field preservation, fail-closed checks, no approval bypass, standalone & managed broker round-trips.
+// unknown-field preservation, fail-closed checks, no execution writes, standalone & managed broker round-trips.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -41,7 +41,7 @@ function validCapabilities() {
     manifest_sha256: ROUTINES_MANIFEST_DIGEST,
     storage_manifest_sha256: ROUTINES_MANIFEST_DIGEST,
     read_profile: { verified: true, version: ROUTINES_MANIFEST_VERSION, selection: 'x-nstack-app-data-manifest-version' },
-    features: ['atomic_batch', 'channel_approval_v1'],
+    features: ['atomic_batch'],
     tables: ROUTINES_REQUIRED_TABLES.map(name => ({ name, binding: { verified: true, state: 'active' } })),
   };
 }
@@ -301,7 +301,7 @@ test('offline CLI validate & preview work without network and resolve friendly F
   assert.match(brieferStep.resolved_prompt_preview, /All builds green\./);
 });
 
-test('standalone Core round-trip: create -> show -> edit (preserving unknown fields & extra triggers) -> list -> runs without approval bypass', async () => {
+test('standalone Core round-trip: create -> show -> edit (preserving unknown fields & extra triggers) -> list -> runs without execution writes', async () => {
   const secret = generateSecret();
   const { npub } = publicKeyOf(secret);
   const mock = createMockNStack();
@@ -334,13 +334,13 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
 
   assert.equal(created.ok, true, JSON.stringify(created));
   assert.equal(created.state, 'proposed');
+  assert.equal(created.approval_required, false);
   assert.equal(created.version_no, 1);
-  assert.equal(created.approval_required, true);
   assert.equal(created.mention, routineMention(created.routine_id, 'Daily repo check'));
-  assert.equal(mock.tables.routine_decisions.size, 0, 'CLI must never self-approve');
+  assert.equal(mock.tables.routine_decisions.size, 0, 'CLI must never create audit decisions');
   assert.equal(mock.forbiddenTablesWritten.length, 0);
 
-  // Simulate human approval of v1 on NStack
+  // Preserve a historical decision without consulting it for eligibility
   mock.tables.routine_decisions.set('dddddddd-dddd-4ddd-8ddd-dddddddddddd', {
     id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
     workspace_id: WORKSPACE_ID,
@@ -350,10 +350,10 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
     deleted_at: null,
   });
 
-  // 2. Show confirms v1 approved & exposes editable draft
+  // 2. Show exposes editable draft
   const shown1 = await runRoutinesCommand(['routines', 'show', created.routine_id], { remoteCtx });
   assert.equal(shown1.ok, true);
-  assert.equal(shown1.approved, true);
+  assert.equal(shown1.approval_required, false);
   assert.equal(shown1.base.number, 1);
 
   // 3. Edit v1 -> v2 via convenience flags (changing prompt of reviewer and time to 06:30)
@@ -366,13 +366,13 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   assert.equal(edited.ok, true, JSON.stringify(edited));
   assert.equal(edited.version_no, 2);
   assert.equal(edited.supersedes_version_id, created.version_id);
-  assert.equal(edited.approval_required, true);
+  assert.equal(edited.approval_required, false);
   assert.equal(edited.preserved_unknown_fields, true);
 
-  // 4. Show v2: must be UNAPPROVED (no approval bypass!), and preserve ALL unknown fields + extra api trigger!
+  // 4. Show v2: preserve unknown fields + extra api trigger!
   const shown2 = await runRoutinesCommand(['routines', 'show', created.routine_id], { remoteCtx });
   assert.equal(shown2.ok, true);
-  assert.equal(shown2.approved, false, 'edited version must require fresh human approval');
+  assert.equal(shown2.approval_required, false);
   assert.equal(shown2.version.version_no, 2);
   const reviewerCfg = JSON.parse(shown2.payload.steps[0].config_json);
   assert.equal(reviewerCfg.x_keep_me, 42);
@@ -399,7 +399,9 @@ test('standalone Core round-trip: create -> show -> edit (preserving unknown fie
   assert.equal(listed.count, 1);
   assert.equal(listed.routines[0].mention, created.mention);
   assert.equal(listed.routines[0].latest_version_no, 2);
-  assert.equal(listed.routines[0].approved, false);
+  assert.equal(listed.routines[0].approval_required, false);
+  assert.equal(mock.tables.routine_decisions.size, 1);
+  assert.equal(mock.requests.some(r => r.path.includes('/routine_decisions/')), false);
 
   // 7. Seed a run + per-step results (one succeeded, one failed) and inspect via `routines runs`
   const runId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
@@ -460,7 +462,61 @@ test('draft creation -> draft reconstruction from tables -> propose promotion ro
   assert.equal(promoted.ok, true, JSON.stringify(promoted));
   assert.equal(promoted.state, 'proposed');
   assert.equal(promoted.version_no, 2);
+  assert.equal(promoted.approval_required, false);
   assert.equal(mock.tables.routine_editions.size, 1, 'propose writes immutable routine_editions');
+});
+
+test('old pending edition can be edited without activating a paused schedule or reviving a deleted Routine', async () => {
+  const secret = generateSecret();
+  const mock = createMockNStack();
+  const remoteCtx = {
+    npub: publicKeyOf(secret).npub, backend: ORIGIN, workspace: WORKSPACE_ID,
+    channel: CHANNEL_ID, appNpub: APP_NPUB,
+    signEvent: async evt => signWithSecret(evt, secret), fetch: mock.fetchImpl,
+  };
+  const run = (...args) => runRoutinesCommand(['routines', ...args], { remoteCtx });
+  const created = await run('create', '--name', 'Security Review', '--summary', 'Daily checks',
+    '--device', DEVICE_ID, '--agent', FIXTURE.agents.reviewer, '--prompt', 'Check changes',
+    '--time', '06:00', '--timezone', 'UTC');
+  assert.equal(created.ok, true);
+  const id = created.routine_id;
+  const row = mock.tables.routines.get(id);
+  row.state = 'paused';
+  const pending = await run('show', id);
+  assert.equal(pending.version.state, 'proposed');
+  assert.equal(pending.approval_required, false);
+  const edited = await run('edit', id, '--summary', 'Updated checks');
+  assert.equal(edited.ok, true);
+  assert.equal(mock.tables.routines.get(id).state, 'paused');
+  assert.equal(mock.tables.routine_versions.get(edited.version_id).assigned_device_id, DEVICE_ID);
+  assert.equal(mock.tables.routine_assignments.size, 0);
+  assert.deepEqual(mock.forbiddenTablesWritten, []);
+
+  const shown = await run('show', id);
+  mock.tables.routines.get(id).deleted_at = '2026-12-17T00:00:00Z';
+  assert.equal((await run('edit', id, '--name', 'Deleted')).error.code, 'not_found');
+  const retry = await run('create', '--draft-json', JSON.stringify({ ...shown.draft, base: shown.base }));
+  assert.equal(retry.error.code, 'stale_version');
+  assert.equal(mock.tables.routine_versions.size, 2);
+  assert.equal((await run('list')).count, 0);
+});
+
+test('denied Routine writes propagate the backend permission error', async () => {
+  const secret = generateSecret();
+  const mock = createMockNStack();
+  const remoteCtx = {
+    npub: publicKeyOf(secret).npub, backend: ORIGIN, workspace: WORKSPACE_ID,
+    channel: CHANNEL_ID, appNpub: APP_NPUB,
+    signEvent: async evt => signWithSecret(evt, secret),
+    fetch: (url, init) => url.endsWith('/batch')
+      ? Response.json({ code: 'forbidden' }, { status: 403 })
+      : mock.fetchImpl(url, init),
+  };
+  const result = await runRoutinesCommand(['routines', 'create', '--name', 'Denied',
+    '--summary', 'No access', '--device', DEVICE_ID, '--prompt', 'Check changes'], { remoteCtx });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'forbidden');
+  assert.equal(mock.tables.routines.size, 0);
 });
 
 test('managed Autopilot broker session resolves app-data-bindings and signs NIP-98 without local keys', async () => {
@@ -512,6 +568,7 @@ test('managed Autopilot broker session resolves app-data-bindings and signs NIP-
   assert.equal(created.ok, true, JSON.stringify(created));
   assert.equal(created.state, 'proposed');
   assert.equal(created.mention, routineMention(created.routine_id, 'Managed session routine'));
+  assert.equal(created.approval_required, false);
   // Agent defaulted to broker botNpub
   const edition = mock.tables.routine_editions.get(created.version_id).payload;
   assert.equal(JSON.parse(edition.steps[0].config_json).agent, npub);
@@ -529,7 +586,7 @@ test('non-standard E1 workspace and mismatched manifest v6 digest fail closed', 
   assert.equal(e1Res.error.code, 'unsupported_authority');
 
   assert.throws(() => verifyRoutinesProfile({ ...validCapabilities(), manifest_sha256: '0'.repeat(64) }), err => err.code === 'profile_unavailable');
-  assert.throws(() => verifyRoutinesProfile({ ...validCapabilities(), features: ['atomic_batch'] }), err => err.code === 'profile_unavailable');
+  assert.throws(() => verifyRoutinesProfile({ ...validCapabilities(), features: ['channel_approval_v1'] }), err => err.code === 'profile_unavailable');
 });
 
 test('validate and preview of a canonical edition payload keep ids, outputs and the shared digest', async () => {

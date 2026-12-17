@@ -38,7 +38,7 @@ The CLI verifies attachment membership and uses authenticated storage; it refuse
 - Active Autopilot queue or manager/worker communication: load `wingman-sessions`; consume only your exact incorporated revisions and retain unfinished obligations.
 - Platform implementation: load `wingman-be-free-platform`; independent NStack integrations follow their repository's `building-with-nstack` guidance.
 
-Keep the user’s authorized destination and execution scope. Return channel artefacts as `@[Title](mention:file:<verified-file-id>)`, ordinary Docs as `@[Title](mention:doc:<verified-doc-id>)`, and Routines as `@[Routine Name](mention:routine:<verified-routine-id>)`, with saved revision/version and access or approval state. Service URLs are for API/provenance or explicitly requested browser sharing.
+Keep the user’s authorized destination and execution scope. Return channel artefacts as `@[Title](mention:file:<verified-file-id>)`, ordinary Docs as `@[Title](mention:doc:<verified-doc-id>)`, and Routines as `@[Routine Name](mention:routine:<verified-routine-id>)`, with saved revision/version and access state. For Routines report draft or proposed state and only verified execution status. Service URLs are for API/provenance or explicitly requested browser sharing.
 
 ## Errors and credential boundaries
 
