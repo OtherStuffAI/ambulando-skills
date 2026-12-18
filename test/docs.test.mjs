@@ -69,8 +69,14 @@ function legacyOptionTable() {
     assert.ok(match, `bundle defines ${name}`);
     return source.slice(match.index, source.indexOf(`\n${match[1]}};`, match.index));
   };
-  const entries = text => Object.fromEntries([...text.matchAll(/^\s*"?([a-z][a-z _-]*?)"?: "([^"]*)"/gm)]
-    .map(([, command, flags]) => [command, flags.split(' ').filter(Boolean)]));
+  // Goal Tree commands share flag strings, including goalEdit = goalFields + " ...".
+  function sharedFlags(name) {
+    const match = new RegExp(`\\b${name} = (?:(goalFields) \\+ )?"([^"]*)"`).exec(source);
+    assert.ok(match, `bundle defines ${name}`);
+    return (match[1] ? sharedFlags(match[1]) : '') + match[2];
+  }
+  const entries = text => Object.fromEntries([...text.matchAll(/^\s*"?([a-z][a-z _-]*?)"?: (?:"([^"]*)"|(goalFields|goalEdit|goalLink)\b)/gm)]
+    .map(([, command, flags, shared]) => [command, (flags ?? sharedFlags(shared)).split(' ').filter(Boolean)]));
   const common = source.match(/var common = "([^"]*)"/)[1].split(' ');
   // The bundle applies freshAppCommandOptions over commands with Object.assign.
   return { common, commands: { ...entries(block('commands')), ...entries(block('freshAppCommandOptions')) } };

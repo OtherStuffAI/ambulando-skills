@@ -227,10 +227,10 @@ commit with the same Bun version produce the same `sha256`. `npm pack` runs
 Requires a bundled client with Goal Tree support, an authorized session, an updated broker and an active native Goals channel. Use the revision from a fresh read of the goal being changed.
 
 ```sh
-ambulando goal-tree list --workspace "$W" --channel "$C" --json
-ambulando goal-tree create --workspace "$W" --channel "$C" --name "Launch Videos"
-ambulando goal-tree show "$ID" --workspace "$W" --channel "$C"
-ambulando goal-tree add-predecessor "$ID" --workspace "$W" --channel "$C" --expected-revision "$REV" --name "Review"
+ambulando-cli goal-tree list --workspace "$W" --channel "$C" --json
+ambulando-cli goal-tree create --workspace "$W" --channel "$C" --name "Launch Videos"
+ambulando-cli goal-tree show "$ID" --workspace "$W" --channel "$C"
+ambulando-cli goal-tree add-predecessor "$ID" --workspace "$W" --channel "$C" --expected-revision "$REV" --name "Review"
 ```
 
 Review now leads to the selected goal. Use `add-following` for the opposite direction or `add-child` for hierarchy. Use `edit` to change name, description, start, deadline, status, blocker, deliverable or coordinates. Use `link` or `unlink` on the dependent or child with `--relation predecessor|parent --other <id>`. Read again after each change or conflict. Check the saved record before retrying an uncertain write. Tree commands never write legacy Files.
