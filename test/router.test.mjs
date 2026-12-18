@@ -433,3 +433,11 @@ test('flightdeck stays on the Mac bridge even with broker variables', async () =
   }
   assert.deepEqual(h.legacy, []);
 });
+
+test('Goal Tree preserves explicit routing, revisions and direction alongside bound goal show', () => {
+  for (const action of ['list', 'show', 'create', 'edit', 'link', 'unlink', 'add-child', 'add-predecessor', 'add-following']) {
+    const args = ['goal-tree', action, '--workspace', 'w', '--channel', 'c'];
+    assert.deepEqual(toLegacyArgs(args), ['flightdeck', ...args]);
+  }
+  assert.deepEqual(toLegacyArgs(['goal', 'show']), ['flightdeck', 'goal', 'show']);
+});

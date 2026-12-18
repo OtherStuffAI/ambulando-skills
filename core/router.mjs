@@ -78,6 +78,8 @@ const LEGACY_FLIGHTDECK = [
   ['file blossom', 'Show Blossom storage for a file', 'content'],
   ['file publish', 'Publish a file version publicly', 'content'],
   ['file unpublish', 'Withdraw a published file version', 'content'],
+  ...['list', 'show', 'create', 'edit', 'link', 'unlink', 'add-predecessor', 'add-following', 'add-child']
+    .map(action => [`goal-tree ${action}`, `Goal Tree ${action} (explicit --workspace and --channel)`, 'content']),
   ...['list', 'read', 'path', 'references', 'reference', 'create', 'update', 'link', 'unlink', 'delete-preview', 'confirmed-delete']
     .map(action => [`context-tree ${action}`, `Context Tree ${action} (explicit --workspace and --scope)`, 'content']),
   ['workrooms list', 'List workrooms', 'automation'],
