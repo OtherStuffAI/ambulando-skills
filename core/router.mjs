@@ -11,6 +11,7 @@ import { manageSkills } from '../scripts/install-skills.mjs';
 import { MODES, detectMode, flagValue, standaloneEnv } from './managed.mjs';
 import { EXIT, EXIT_BY_CODE } from './exit-codes.mjs';
 import { AUTOPILOT_OPERATIONS, autopilotOperation } from './managed-autopilot.mjs';
+import { runAgents } from './agents.mjs';
 import { ROUTINE_SUBCOMMANDS, runRoutinesCommand } from './routines.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -265,6 +266,9 @@ export function commandInventory({ runtimeCommands, coreRemote = CORE_REMOTE_DEF
     handlers: modes('host', 'bundled', 'core') });
   add('whoami', { summary: 'Agent identity: broker identity when managed, host job agent on the Mac bridge, enrolled identity standalone.',
     handlers: modes('host', 'broker', 'core') });
+  for (const [command, summary] of [['agents machines', 'List workspace machines and models'], ['agents create', 'Submit a draft for owner approval']]) {
+    add(command, { summary, group: 'automation', handlers: modes(null, 'broker', null) });
+  }
   for (const [command, summary] of ROUTINE_SUBCOMMANDS) {
     add(command, {
       summary,
@@ -559,6 +563,15 @@ export async function main(args, io = {}) {
     if (first === FD) return spawnLegacy([...args], false);
 
     const name = commandName(args);
+    if (first === 'agents' && ['machines', 'create'].includes(second)) {
+      if (args.includes('--help') || args.includes('-h')) {
+        out('ambulando agents machines [--json]\nambulando agents create --name NAME --machine BINDING_UUID --model HARNESS[/MODEL] [--json]\nCurrent managed workspace only. Draft requires owner approval. No folders, internet or instructors.');
+        return 0;
+      }
+      if (mode.mode !== MODES.managed) return fail('Managed session required', 'missing_context');
+      out(JSON.stringify(await runAgents(args, env, root), null, 2));
+      return 0;
+    }
     const planned = PLANNED.find(([path]) => name === path || first === path);
     if (planned) return fail(`${planned[0]} is not implemented yet: ${planned[1]}.`, 'not_implemented');
     const isRoutineCommand = first === 'routines' || first === 'routine';

@@ -1,0 +1,164 @@
+import { randomUUID, createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { resolveRoutineClient } from './routines.mjs';
+import { ROUTINES_AGENTS_MANIFEST_DIGEST as digest, normalizeUuid } from './routines-plan.mjs';
+
+const active = row => !row.is_archived && !row.access_removed && !['deleted', 'archived'].includes(row.record_state)
+  && !row.archived && !row.archived_at && !row.deleted_at && !row.revoked_at;
+function check(value, message) {
+  if (!value) throw new Error(message);
+}
+
+function only(rows, label) {
+  check(rows.length === 1, 'Expected one current ' + label);
+  return rows[0];
+}
+
+async function list(client, path, key) {
+  const rows = [];
+  let cursor;
+  for (let page = 0; page < 100; page++) {
+    const data = await client.request('GET', path, { query: { limit: 200, ...(cursor && { cursor }) } });
+    check(Array.isArray(data[key]) && !data.partial && data.complete !== false, 'Incomplete ' + key);
+    rows.push(...data[key].filter(active));
+    cursor = data.next_cursor;
+    if (!cursor && !data.has_more) return rows;
+    check(cursor, 'Missing cursor');
+  }
+  throw new Error('Incomplete ' + key);
+}
+
+async function assignment(c, root, members, owner, caller) {
+  const matches = row => {
+    const meta = row.metadata?.chief_of_staff;
+    return active(row) && row.workspace_id === c.workspaceId && meta?.kind === 'assignment'
+      && meta.schema_version === 1 && meta.workspace_id === c.workspaceId && meta.app_npub === c.appNpub;
+  };
+  const scopes = (await list(c, root + '/scopes', 'scopes')).filter(s => s.kind !== 'dm');
+  const channels = [];
+  for (let i = 0; i < scopes.length; i += 4) {
+    const pages = await Promise.all(scopes.slice(i, i + 4).map(s =>
+      list(c, root + '/scopes/' + normalizeUuid(s.id, 'scope') + '/channels', 'channels')));
+    channels.push(...pages.flat());
+  }
+  const channel = only(channels.filter(x => matches(x) && x.kind === 'channel'
+    && x.metadata.system_key === 'ambulando.chief_of_staff'), 'Chief of Staff channel');
+  const files = await list(c, root + '/channels/' + normalizeUuid(channel.id, 'channel') + '/files', 'files');
+  const candidate = only(files.filter(matches), 'Chief of Staff File');
+  const path = root + '/files/' + normalizeUuid(candidate.id, 'file');
+  const { file } = await c.request('GET', path);
+  const version = normalizeUuid(file.current_version_id, 'version');
+  const storage = file.object?.storage_object;
+  check(file.content_type?.split(';')[0] === 'application/vnd.ambulando.chief-of-staff-assignment+json'
+    && matches(file) && file.id === candidate.id && file.channel_id === channel.id
+    && file.current_version_id === candidate.current_version_id && storage?.is_public === false
+    && Number(storage.size_bytes) <= 4194304, 'Invalid or stale assignment File');
+  const raw = await c.request('GET', path + '/versions/' + version + '/object', { rawText: true });
+  check(Buffer.byteLength(raw) === Number(storage.size_bytes)
+    && createHash('sha256').update(raw).digest('hex') === storage.sha256_hex, 'Assignment digest mismatch');
+  const envelope = JSON.parse(raw);
+  const p = envelope.payload;
+  const manager = id => only(members.filter(m => m.actor.actor_id === id
+    && (id === owner.actor_id || m.authority?.can_manage_workspace === true)), 'assignment manager').actor;
+  if (channel.created_by_actor_id) manager(channel.created_by_actor_id);
+  manager(file.created_by_actor_id);
+  const writer = manager(file.current_version?.created_by_actor_id ?? file.updated_by_actor_id ?? file.created_by_actor_id);
+  check(envelope.envelope_version === 1 && envelope.encryption?.mode === 'none'
+    && p?.schema === 'ambulando.chief_of_staff.assignment' && p.schema_version === 1
+    && Number.isSafeInteger(p.assignment_revision) && p.assignment_revision > 0
+    && p.updated_by_actor_id === writer.actor_id && p.updated_by_npub === writer.npub
+    && p.workspace_id === c.workspaceId && p.workspace_owner_npub === owner.npub && p.app_npub === c.appNpub
+    && p.assigned_actor_id === caller.actor_id && p.assigned_npub === caller.npub,
+  'Caller is not the current Chief of Staff');
+  return async () => {
+    const latest = (await c.request('GET', path)).file;
+    check(matches(latest) && latest.current_version_id === version && latest.channel_id === channel.id,
+      'Chief of Staff assignment changed');
+  };
+}
+
+async function machines(c, owner) {
+  const latest = new Map();
+  for (const row of await c.queryAll('agent_machines')) {
+    if (row.owner_id !== owner || row.created_by_actor_id !== owner) continue;
+    check(active(row) && row.workspace_id === c.workspaceId && row.created_at && normalizeUuid(row.id, 'row'), 'Invalid machine scope');
+    const previous = latest.get(row.binding_id);
+    if (!previous || row.created_at > previous.created_at
+      || (row.created_at === previous.created_at && row.id > previous.id)) latest.set(row.binding_id, row);
+  }
+  return [...latest.values()].map(row => {
+    const p = row.payload;
+    check(p?.schema === 'ambulando.agent-machine.v1' && p.binding_id === normalizeUuid(row.binding_id, 'binding')
+      && Object.keys(p).length === 6 && typeof p.offered === 'boolean'
+      && typeof p.label === 'string' && p.label.trim() === p.label && p.label.length > 0 && p.label.length <= 80
+      && typeof p.models_reported_at === 'string' && p.models_reported_at.length <= 40
+      && Array.isArray(p.model_ids) && p.model_ids.length <= 256 && new Set(p.model_ids).size === p.model_ids.length
+      && p.model_ids.every(id => typeof id === 'string' && /^[a-zA-Z0-9][\w.:/@+-]{0,127}$/.test(id)), 'Invalid machine offer');
+    return p;
+  });
+}
+
+export async function agents(c, options) {
+  const root = '/api/v4/flightdeck-pg/workspaces/' + c.workspaceId;
+  c.manifestVersion = '7';
+  const state = await c.request('GET', root + '/encryption/state');
+  check(state.workspace_id === c.workspaceId && state.mode === 'standard'
+    && state.identity.workspace_id === c.workspaceId && state.identity.app_npub === c.appNpub, 'Invalid workspace');
+  const caps = await c.request('GET', c.base + '/capabilities');
+  check(caps.contract === 'app-data-v5' && caps.app_slug === 'ambulando' && caps.ready === true
+    && caps.manifest_sha256 === digest && caps.storage_manifest_sha256 === digest
+    && String(caps.manifest_version) === '7' && String(caps.storage_manifest_version) === '7'
+    && caps.read_profile?.verified === true && String(caps.read_profile.version) === '7'
+    && caps.features?.includes('atomic_batch')
+    && ['agent_machines', 'agent_editions'].every(name => caps.tables.some(t => t.name === name
+      && t.binding?.verified === true && t.binding.state === 'active')), 'Verified Agents v7 required');
+  const members = (await list(c, root + '/members', 'members')).filter(m => active(m.membership)
+    && m.membership.workspace_id === c.workspaceId && m.actor.actor_id === m.membership.actor_id);
+  const actor = npub => only(members.filter(m => npub && m.actor.npub === npub), 'workspace member').actor;
+  const owner = actor(state.identity.workspace_owner_npub);
+  const caller = actor(c.agentNpub);
+  const delegated = owner.actor_id !== caller.actor_id;
+  if (!options) return { machines: await machines(c, owner.actor_id) };
+  const { name, machine, model } = options;
+  check(name && name.trim() === name && name.length <= 80 && !/\p{Cc}/u.test(name), 'Invalid name');
+  const parts = /^(pi|claude_code|codex|opencode|antigravity)(?:\/([a-zA-Z0-9][\w.:/@+-]{0,127}))?$/.exec(model);
+  check(parts, 'Use a reported harness or harness/model');
+  const recheck = delegated && await assignment(c, root, members, owner, caller);
+  const offer = only((await machines(c, owner.actor_id)).filter(m => m.binding_id === machine), 'machine');
+  check(!delegated || offer.offered, 'Machine has not opted in');
+  check(offer.model_ids.includes(model), 'Model unavailable');
+  if (delegated) await recheck();
+  const key = randomUUID();
+  const agent_id = randomUUID();
+  const payload = { schema: 'ambulando.agent-edition.v1', agent_id, revision_no: 1, kind: 'create',
+    base_edition_id: '', home_workspace_id: c.workspaceId, machine_binding_id: machine,
+    name, harness: parts[1], model_id: parts[2] ?? '', instructors: [], internet: 'off', folders: [],
+    template: { ref: 'ambulando-agent', version: '1' } };
+  const op = { kind: 'insert', table: 'agent_editions', key, expected_row_version: '0',
+    data: { owner_id: owner.actor_id, agent_id, payload } };
+  const result = await c.request('POST', c.base + '/batch', { body: { client_mutation_id: key, ops: [op] } });
+  const row = result.results?.[0]?.row;
+  check(result.status === 'committed' && result.client_mutation_id === key && result.results.length === 1
+    && result.results[0].table === op.table && row?.id === key && row.workspace_id === c.workspaceId
+    && row.owner_id === owner.actor_id && row.created_by_actor_id === caller.actor_id && row.agent_id === agent_id,
+  'Draft commit unconfirmed. Check editions before retrying.');
+  return { agent_id, edition_id: key, submitted: true, owner_approval_required: true };
+}
+
+export async function runAgents(args, env, root) {
+  const create = args[1] === 'create';
+  check(create || args[1] === 'machines', 'Expected create or machines');
+  const string = { type: 'string' };
+  const { values } = parseArgs({ args: args.slice(2), options: {
+    json: { type: 'boolean' }, ...(create && { name: string, machine: string, model: string }),
+  } });
+  const context = JSON.parse(execFileSync('bun', [root + '/cli/ambulando.js', 'flightdeck', 'context', '--json'],
+    { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  const { workspaceId, sourceAppNpub, backendBaseUrl } = context.workspace ?? {};
+  check(context.ok && workspaceId && sourceAppNpub && backendBaseUrl, 'Current workspace required');
+  const client = await resolveRoutineClient({ env, flags: {
+    workspace: workspaceId, app_npub: sourceAppNpub, backend: backendBaseUrl,
+  } });
+  return agents(client, create ? values : null);
+}

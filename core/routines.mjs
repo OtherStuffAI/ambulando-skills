@@ -326,7 +326,7 @@ export class RoutineNStackClient {
     this.base = `/api/v5/workspaces/${this.workspaceId}/apps/${this.appNpub}`;
   }
 
-  async request(method, path, { query, body, appData = true } = {}) {
+  async request(method, path, { query, body, appData = true, rawText = false } = {}) {
     const url = buildUrl(this.origin, path, query);
     const bodyText = body === undefined
       ? (['POST', 'PUT', 'PATCH'].includes(method) ? '' : undefined)
@@ -338,7 +338,7 @@ export class RoutineNStackClient {
       'x-flightdeck-pg-app-npub': this.appNpub,
     };
     if (appData && path.startsWith('/api/v5/')) {
-      headers['x-nstack-app-data-manifest-version'] = ROUTINES_MANIFEST_VERSION;
+      headers['x-nstack-app-data-manifest-version'] = this.manifestVersion ?? ROUTINES_MANIFEST_VERSION;
     }
     if (bodyText !== undefined && bodyText !== '') {
       headers['content-type'] = 'application/json';
@@ -359,6 +359,7 @@ export class RoutineNStackClient {
       throw remoteError('unexpected_redirect', 'NStack responded with a redirect; signed requests are not followed', { status: response.status, url });
     }
     const raw = await readBoundedText(response);
+    if (response.ok && rawText) return raw;
     let payload = null;
     try {
       payload = raw ? JSON.parse(raw) : null;
