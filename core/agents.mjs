@@ -1,8 +1,9 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { current, propose, readConfig, validateSpec } from './agent-proposals.mjs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { resolveRoutineClient } from './routines.mjs';
-import { ROUTINES_AGENTS_MANIFEST_DIGEST as digest, ROUTINES_SUPPORTED_STORAGE, normalizeUuid } from './routines-plan.mjs';
+import { normalizeUuid } from './routines-plan.mjs';
 
 const active = row => !row.is_archived && !row.access_removed && !['deleted', 'archived'].includes(row.record_state)
   && !row.archived && !row.archived_at && !row.deleted_at && !row.revoked_at;
@@ -118,18 +119,20 @@ async function machines(c, owner) {
 
 export async function agents(c, options) {
   const root = '/api/v4/flightdeck-pg/workspaces/' + c.workspaceId;
-  c.manifestVersion = '7';
+
   const state = await c.request('GET', root + '/encryption/state');
   check(state.workspace_id === c.workspaceId && state.mode === 'standard'
     && state.identity.workspace_id === c.workspaceId && state.identity.app_npub === c.appNpub, 'Invalid workspace');
+  const discovery = await c.request('GET', c.base + '/capabilities', { appData: false });
+  c.manifestVersion = String(discovery.storage_manifest_version);
   const caps = await c.request('GET', c.base + '/capabilities');
   check(caps.contract === 'app-data-v5' && caps.app_slug === 'ambulando' && caps.ready === true
-    && caps.manifest_sha256 === digest && caps.storage_manifest_sha256 === ROUTINES_SUPPORTED_STORAGE[caps.storage_manifest_version]
-    && String(caps.manifest_version) === '7' && ['7', '8'].includes(String(caps.storage_manifest_version))
-    && caps.read_profile?.verified === true && String(caps.read_profile.version) === '7'
-    && caps.features?.includes('atomic_batch')
-    && ['agent_machines', 'agent_editions'].every(name => caps.tables.some(t => t.name === name
-      && t.binding?.verified === true && t.binding.state === 'active')), 'Verified Agents v7 required');
+    && caps.manifest_sha256 && caps.manifest_sha256 === discovery.storage_manifest_sha256
+    && caps.manifest_sha256 === caps.storage_manifest_sha256
+    && String(caps.manifest_version) === c.manifestVersion
+    && caps.read_profile?.verified === true && String(caps.read_profile.version) === c.manifestVersion
+    && ['agent_machines', 'agent_remote_events'].every(name => caps.tables.some(t => t.name === name
+      && t.binding?.verified === true && t.binding.state === 'active')), 'Verified remote approval profile required');
   const members = (await list(c, root + '/members', 'members')).filter(m => active(m.membership)
     && m.membership.workspace_id === c.workspaceId && m.actor.actor_id === m.membership.actor_id);
   const actor = npub => only(members.filter(m => npub && m.actor.npub === npub), 'workspace member').actor;
@@ -137,41 +140,35 @@ export async function agents(c, options) {
   const caller = actor(c.agentNpub);
   const delegated = owner.actor_id !== caller.actor_id;
   if (!options) return { machines: await machines(c, owner.actor_id) };
-  const { name, machine, model } = options;
-  check(name && name.trim() === name && name.isWellFormed()
-    && !/[\p{Cc}\p{Cf}]/u.test(name)
-    && Array.from(new Intl.Segmenter().segment(name)).length <= 80, 'Invalid name');
-  const parts = /^(pi|claude_code|codex|opencode|antigravity)(?:\/([a-zA-Z0-9][\w.:/@+-]{0,127}))?$/.exec(model);
-  check(parts, 'Use a reported harness or harness/model');
-  const recheck = delegated && await assignment(c, root, members, owner, caller);
-  const offer = only((await machines(c, owner.actor_id)).filter(m => m.binding_id === machine), 'machine');
-  check(!delegated || offer.offered, 'Machine has not opted in');
-  check(offer.model_ids.includes(model), 'Model unavailable');
-  if (delegated) await recheck();
-  const key = randomUUID();
-  const agent_id = randomUUID();
-  const payload = { schema: 'ambulando.agent-edition.v1', agent_id, revision_no: 1, kind: 'create',
-    base_edition_id: '', home_workspace_id: c.workspaceId, machine_binding_id: machine,
-    name, harness: parts[1], model_id: parts[2] ?? '', instructors: [], internet: 'off', folders: [],
-    template: { ref: 'ambulando-agent', version: '1' } };
-  const op = { kind: 'insert', table: 'agent_editions', key, expected_row_version: '0',
-    data: { owner_id: owner.actor_id, agent_id, payload } };
-  const result = await c.request('POST', c.base + '/batch', { body: { client_mutation_id: key, ops: [op] } });
-  const row = result.results?.[0]?.row;
-  check(result.status === 'committed' && result.client_mutation_id === key && result.results.length === 1
-    && result.results[0].table === op.table && row?.id === key && row.workspace_id === c.workspaceId
-    && row.owner_id === owner.actor_id && row.created_by_actor_id === caller.actor_id && row.agent_id === agent_id,
-  'Draft commit unconfirmed. Check editions before retrying.');
-  return { agent_id, edition_id: key, submitted: true, owner_approval_required: true };
+  const agent_id = normalizeUuid(options.agent, 'agent');
+  if (options.command === 'status') return current(c, owner.actor_id, agent_id);
+  check(delegated, 'Chief of Staff required');
+  const event = normalizeUuid(options.event, 'event');
+  const revise = options.command === 'revise';
+  const previous_id = revise ? normalizeUuid(options.previous, 'previous') : '';
+  const revision_no = revise ? Number(options.revision) : 1;
+  check(!revise || (Number.isSafeInteger(revision_no) && revision_no > 1), 'Invalid revision');
+  const { spec } = options;
+  validateSpec(spec);
+  const recheck = await assignment(c, root, members, owner, caller);
+  const offer = only((await machines(c, owner.actor_id)).filter(m => m.binding_id === spec.machine_binding_id), 'machine');
+  check(offer.offered, 'Machine has not opted in');
+  check(offer.model_ids.includes(spec.harness + '/' + spec.model_id), 'Model unavailable');
+  await recheck();
+  return propose(c, caller.actor_id, event, { owner_id: owner.actor_id, agent_id, previous_id,
+    revision_no, action: 'propose', reason: '', spec });
 }
 
 export async function runAgents(args, env, root) {
-  const create = args[1] === 'create';
-  check(create || args[1] === 'machines', 'Expected create or machines');
+  const command = args[1];
+  const write = command === 'create' || command === 'revise';
   const string = { type: 'string' };
   const { values } = parseArgs({ args: args.slice(2), options: {
-    json: { type: 'boolean' }, ...(create && { name: string, machine: string, model: string }),
+    json: { type: 'boolean' }, ...(command !== 'machines' && { agent: string }),
+    ...(write && { event: string, config: string }),
+    ...(command === 'revise' && { previous: string, revision: string }),
   } });
+  if (write) values.spec = readConfig(values.config);
   const context = JSON.parse(execFileSync('bun', [root + '/cli/ambulando.js', 'flightdeck', 'context', '--json'],
     { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   const { workspaceId, sourceAppNpub, backendBaseUrl } = context.workspace ?? {};
@@ -179,5 +176,5 @@ export async function runAgents(args, env, root) {
   const client = await resolveRoutineClient({ env, flags: {
     workspace: workspaceId, app_npub: sourceAppNpub, backend: backendBaseUrl,
   } });
-  return agents(client, create ? values : null);
+  return agents(client, command === 'machines' ? null : { command, ...values });
 }

@@ -269,7 +269,7 @@ export function commandInventory({ runtimeCommands, coreRemote = CORE_REMOTE_DEF
     handlers: modes('host', 'bundled', 'core') });
   add('whoami', { summary: 'Agent identity: broker identity when managed, host job agent on the Mac bridge, enrolled identity standalone.',
     handlers: modes('host', 'broker', 'core') });
-  for (const [command, summary] of [['agents machines', 'List workspace machines and models'], ['agents create', 'Submit a draft for owner approval']]) {
+  for (const [command, summary] of [['agents machines', 'List workspace machines and models'], ['agents status', 'Read latest approval or host event'], ['agents revise', 'Resubmit requested changes'], ['agents create', 'Submit a draft for owner approval']]) {
     add(command, { summary, group: 'automation', handlers: modes(null, 'broker', null) });
   }
   for (const [command, summary] of ROUTINE_SUBCOMMANDS) {
@@ -566,9 +566,18 @@ export async function main(args, io = {}) {
     if (first === FD) return spawnLegacy([...args], false);
 
     const name = commandName(args);
-    if (first === 'agents' && ['machines', 'create'].includes(second)) {
+    if (first === 'agents' && ['machines', 'create', 'revise', 'status', '--help', '-h'].includes(second)) {
       if (args.includes('--help') || args.includes('-h')) {
-        out('ambulando agents machines [--json]\nambulando agents create --name NAME --machine BINDING_UUID --model HARNESS[/MODEL] [--json]\nCurrent managed workspace only. Draft requires owner approval. No folders, internet or instructors.');
+        out(`ambulando agents machines
+ambulando agents create --agent UUID --event UUID --config FILE
+ambulando agents revise --agent UUID --event UUID --previous CHANGE_REQUEST_UUID --revision NEXT_NUMBER --config FILE
+ambulando agents status --agent UUID
+Managed workspace only. All commands support --json. Chief of Staff proposals require owner approval.
+Generate fresh UUIDs for a new agent and each event. Keep agent ID on revision. Retry identical files and IDs only.
+Use a private chmod 600 JSON file without secrets. Match harness/model_id to an offered machine.
+{"machine_binding_id":"UUID","name":"Scout","harness":"codex","model_id":"example","instructions":"Research only","working_folder":"/work/scout","folders":[{"path":"/work/scout","mode":"read_only"}],"internet":"off","instructors":[]}
+Folders allow read_only or read_write. Internet allows off, 24h, 7d or always. Instructors are npubs.
+Approval waits for a target claim. Only provisioned confirms completion. Check reason for changes or failure.`);
         return 0;
       }
       if (mode.mode !== MODES.managed) return fail('Managed session required', 'missing_context');
