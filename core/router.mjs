@@ -221,6 +221,7 @@ export function toCoreArgs(args, coreRemote = CORE_REMOTE_DEFAULT) {
       const mapped = CORE_SPELLING[pair] ?? (OTHER_FORM.has(out[0]) && known.has(`${OTHER_FORM.get(out[0])} ${out[1]}`)
         ? `${OTHER_FORM.get(out[0])} ${out[1]}` : null);
       if (mapped) out = [...mapped.split(' '), ...out.slice(2)];
+      if (pair === 'doc get' && !out.includes('--body')) out.push('--body');
     }
   }
   return renameMentions(out, '--mentions');

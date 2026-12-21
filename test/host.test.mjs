@@ -430,6 +430,9 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     assert.equal(r.code, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).context.workspace_id, WS);
     assert.equal(JSON.parse(r.stdout).context.job_id, notification);
+    r = await run(['nostr', 'publish']);
+    assert.equal(r.code, EXIT.unavailable);
+    assert.match(r.stderr, /no approved Nostr publish/);
     r = await run(['query', '--json', 'SELECT id FROM tasks ORDER BY id']);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout).rows, [{ id: 't-bound' }]);
@@ -445,6 +448,10 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     r = await run(['identities', 'list']);
     assert.equal(r.code, EXIT.unavailable, 'other local identity commands stay disabled');
     assert.deepEqual(seen.map(x => x.op).filter(op => op !== 'hello'), [], 'no signing was requested');
+    handlers.sign_nip98 = () => ({ v: 1, ok: false, code: 'operation_denied', message: 'test stop' });
+    r = await run(['flightdeck', 'doc', 'get', JOB, '--json']);
+    assert.equal(r.code, EXIT.denied);
+    assert.equal(seen.at(-1).url, `${ORIGIN}/api/v4/flightdeck-pg/workspaces/${WS}/docs/${JOB}/body`);
     assert.ok(!existsSync(join(root, 'identities', agent.npub, 'vault')), 'no local key material was created');
   } finally { rmSync(root, { recursive: true, force: true }); reset(); }
 });
@@ -527,4 +534,23 @@ test('step data uses only the scoped host operation and fits a maximum write', a
   assert.deepEqual(await ctx.stepData(body), result);
   handlers.routine_step_data = () => ({ v: 1, ok: false, code: 'step_data_conflict', current_revision: 2 });
   await assert.rejects(ctx.stepData(body), { status: 409, conflict: true, details: { current_revision: 2 } });
+});
+
+test('host document body works online without cache permissions, local reads and sync still require storage', async () => {
+  reset();
+  const openStore = () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); };
+  const fetch = async url => {
+    assert.equal(url, `${ORIGIN}/api/v4/flightdeck-pg/workspaces/${WS}/docs/${JOB}/body`);
+    const data = JSON.stringify({ format: 'document_content_v1', content_model: { content: 'sample' } });
+    return Response.json({ body: { encoding: 'base64', base64_data: Buffer.from(data).toString('base64') } });
+  };
+  const h = io({ openStore, fetch });
+  assert.equal(await runHost(['docs', 'show', JOB, '--body'], h.io), EXIT.ok);
+  const result = JSON.parse(h.out[0]);
+  assert.equal(result.content, 'sample');
+  assert.equal(result.cache.stored, false);
+  for (const args of [['query', 'SELECT id FROM tasks'], ['sync', 'status']]) {
+    assert.equal(await runHost(args, h.io), EXIT.error);
+  }
+  assert.deepEqual(seen.map(r => r.op), ['hello', 'sign_nip98', 'hello', 'hello']);
 });

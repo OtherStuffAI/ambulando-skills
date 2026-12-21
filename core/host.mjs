@@ -539,17 +539,30 @@ export async function runHost(args, io = {}) {
       out(JSON.stringify(sub === 'context' ? { ok: true, context: described.context } : described, null, 2));
       return EXIT.ok;
     }
+    if (argv[0] === 'nostr' && argv[1] === 'publish') {
+      return fail(hostError('host_bridge_only', 'This Mac bridge client has no approved Nostr publish operation. No event was signed or sent.'));
+    }
     const local = isLocalRead(argv);
     if (local && argv.some(a => a === '--as' || a.startsWith('--as='))) {
       return fail(hostError('host_bridge_only', '--as is refused inside a Mac host bridge job: local state is read only as the job\'s agent.'));
     }
     const remote = local ? null : io.remote ?? await defaultRemote();
     // The store is opened only after `hello` authenticated the job, and only for the helper-confirmed agent.
-    const store = io.store ?? (io.openStore ? await io.openStore({ npub: session.config.agentNpub }) : null);
+    let store = io.store ?? null;
+    let cacheFailure;
+    if (!store && io.openStore) {
+      try {
+        store = await io.openStore({ npub: session.config.agentNpub });
+      } catch (error) {
+        // Online requests can proceed without a cache. Never substitute another identity or directory.
+        if (local || argv[0] === 'sync' || !['EPERM', 'EACCES', 'EROFS'].includes(error.code)) throw error;
+        cacheFailure = { stored: false, code: error.code, message: 'Local cache unavailable in this host job' };
+      }
+    }
     try {
       const result = local ? await hostLocalRead(argv, session, store)
         : await remote(argv, remoteContext(session, { store, fetch: io.fetch }));
-      out(JSON.stringify(result, null, 2));
+      out(JSON.stringify(cacheFailure && result?.ok ? { ...result, cache: cacheFailure } : result, null, 2));
       return result && typeof result === 'object' && result.ok === false ? exitCodeFor(result.error?.code ?? result.code) : EXIT.ok;
     } finally {
       if (!io.store && store && typeof store.close === 'function') await store.close();

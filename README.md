@@ -126,6 +126,12 @@ Standalone usage notes:
   (`AMBULANDO_HOST_SIGNER`) is retired, and the CLI refuses to run while it is
   set.
 
+In a Mac host job, use `ambulando flightdeck doc get <id>` to read the body
+and captured edit base. Use `doc show <id>` for metadata. If the host denies
+filesystem access to the cache, online reads can still succeed with
+`cache.stored` set to false. Local queries and sync need a writable, private
+`AMBULANDO_HOME` supplied by the host. The bridge cannot publish Nostr notes.
+
 Compatibility limits:
 
 - `ambulando-cli flightdeck <command>` (and `ambulando flightdeck <command>` on

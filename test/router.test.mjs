@@ -63,7 +63,7 @@ test('bundled spellings: plural/singular nouns and mentions flag aliases', () =>
 test('Core spellings: singular forms, chat create and --mentions-json normalise to the standalone names', () => {
   assert.deepEqual(toCoreArgs(['task', 'show', 't1']), ['tasks', 'show', 't1']);
   assert.deepEqual(toCoreArgs(['task', 'comment', 't1', '--mentions-json', '[]']), ['tasks', 'comment', 't1', '--mentions', '[]']);
-  assert.deepEqual(toCoreArgs(['doc', 'get', 'd']), ['docs', 'show', 'd']);
+  assert.deepEqual(toCoreArgs(['doc', 'get', 'd']), ['docs', 'show', 'd', '--body']);
   assert.deepEqual(toCoreArgs(['file', 'upload', '--path', 'a']), ['files', 'upload', '--path', 'a']);
   assert.deepEqual(toCoreArgs(['chat', 'create', '--body', 'b']), ['chat', 'send', '--body', 'b']);
   assert.deepEqual(toCoreArgs(['workspace', 'me']), ['me']);
