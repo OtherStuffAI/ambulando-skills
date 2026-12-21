@@ -88,6 +88,22 @@ const TOP_OPTIONS = {
   dispatch: ['agent', 'prompt', 'prompt-file', 'directory', 'name', 'callback', 'callback-session', 'url'],
   'session queue': ['session', 'revision', 'reason', 'url', 'claim-token', 'resolution', 'json', 'bot-crypto'],
 };
+// Goal Tree options from Autopilot (src/flightdeck-pg/cli-options.ts), used when the
+// checked-in public bundle predates Goal Tree; bundles with Goal Tree take precedence.
+const GOAL_TREE_FIELDS = ['channel', 'name', 'description', 'start', 'deadline', 'status', 'blocker', 'deliverable', 'x', 'y'];
+const GOAL_TREE_EDIT = [...GOAL_TREE_FIELDS, 'expected-revision'];
+const GOAL_TREE_LINK = ['channel', 'relation', 'other', 'expected-revision'];
+const GOAL_TREE_OPTIONS = {
+  'goal-tree list': ['channel'],
+  'goal-tree show': ['channel'],
+  'goal-tree create': GOAL_TREE_FIELDS,
+  'goal-tree edit': GOAL_TREE_EDIT,
+  'goal-tree link': GOAL_TREE_LINK,
+  'goal-tree unlink': GOAL_TREE_LINK,
+  'goal-tree add-predecessor': GOAL_TREE_EDIT,
+  'goal-tree add-following': GOAL_TREE_EDIT,
+  'goal-tree add-child': GOAL_TREE_EDIT,
+};
 
 const BUILTINS = new Set(['help', '--help', 'commands', 'capabilities', '--version', 'skills']);
 
@@ -165,8 +181,9 @@ test('documented options are accepted by the client that serves the command', ()
     else if (resolved.item.legacy.startsWith('session queue ')) allowed = TOP_OPTIONS['session queue'];
     else if (resolved.item.legacy.startsWith('flightdeck ')) {
       const path = resolved.item.legacy.slice('flightdeck '.length);
-      if (!table.commands[path]) { failures.push(`${doc.file}: ${path} missing from the bundle option table`); continue; }
-      allowed = [...table.common, ...table.commands[path]];
+      const commandOptions = table.commands[path] ?? GOAL_TREE_OPTIONS[path];
+      if (!commandOptions) { failures.push(`${doc.file}: ${path} missing from the bundle option table`); continue; }
+      allowed = [...table.common, ...commandOptions];
     } else continue;
     for (const option of options(args)) {
       if (!allowed.includes(option)) failures.push(`${doc.file}: ${doc.line} (--${option})`);

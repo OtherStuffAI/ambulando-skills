@@ -30,7 +30,7 @@ const VERSION = '44444444-4444-4444-8444-444444444444';
 const OCCURRENCE = '55555555-5555-4555-8555-555555555555';
 const ATTEMPT = '66666666-6666-4666-8666-666666666666';
 const DEVICE = '77777777-7777-4777-8777-777777777777';
-const APP_NPUB = 'npub1hd37reqgfcnz3pvzj4grknd2nkzc94p9ercmunrxx22razr2rfxsw6dns5';
+const APP_NPUB = 'npub156n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56nqgdssjq';
 
 test('routines step-data commands are registered in router inventory', () => {
   const inv = commandInventory();
