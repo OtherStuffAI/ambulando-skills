@@ -48,7 +48,8 @@ function fixture(change = '', pages = 1) {
       switch (path.split('/').pop()) {
         case 'state': return { identity, workspace_id, mode: 'standard' };
         case 'capabilities': return { contract: 'app-data-v5', app_slug: 'ambulando', ready: true,
-          manifest_sha256: digest, storage_manifest_sha256: digest, manifest_version: 7, storage_manifest_version: 7,
+          manifest_sha256: digest, storage_manifest_sha256: change === 'upgraded' ? '7f490205ddfcfd5a486dda6809de9a965a705f5113cb68ea0e4beefcdaf8dc09' : digest,
+          manifest_version: 7, storage_manifest_version: change === 'upgraded' ? 8 : 7,
           read_profile: { verified: true, version: 7 }, features: ['atomic_batch'],
           tables: ['agent_editions', 'agent_machines'].map(name => ({ name, binding: { verified: true, state: 'active' } })) };
         case 'members': return { members };
@@ -111,4 +112,10 @@ test('machine list must finish within 50 pages before listing or submitting', as
   assert.deepEqual(writes, []);
   const exact = fixture('', 50);
   assert.equal((await agents(exact.client, exact.options)).submitted, true);
+});
+
+test('Agents retains its v7 profile over verified v8 storage', async () => {
+  const { client, options } = fixture('upgraded');
+  await agents(client, options);
+  assert.equal(client.manifestVersion, '7');
 });

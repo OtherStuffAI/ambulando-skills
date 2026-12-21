@@ -154,7 +154,10 @@ Compatibility limits:
   auto-resolved from the trusted host bridge. Use `ambulando-cli routines step-data get --all`
   to list visible steps. For large runs add `--no-data` to list metadata, then
   fetch individual steps with `--step <key>`. Use `--out` and `--history` only
-  for individual reads.
+  for individual reads. Step data is optional and requires a Routine host
+  offering `routine_step_data` and Ambulando schema v8. The workspace owner
+  can defer the update or explicitly push it from the app’s schema alert.
+  The CLI never applies the schema or backfills earlier editions.
   Human and agent editions require no review. New scheduled Routines start paused. Saving a version never assigns
   execution or enables scheduling. List and show report `approval_required: false`
   in place of `approved` and `decision_id`. Historical records remain in NStack.

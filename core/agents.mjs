@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { resolveRoutineClient } from './routines.mjs';
-import { ROUTINES_AGENTS_MANIFEST_DIGEST as digest, normalizeUuid } from './routines-plan.mjs';
+import { ROUTINES_AGENTS_MANIFEST_DIGEST as digest, ROUTINES_SUPPORTED_STORAGE, normalizeUuid } from './routines-plan.mjs';
 
 const active = row => !row.is_archived && !row.access_removed && !['deleted', 'archived'].includes(row.record_state)
   && !row.archived && !row.archived_at && !row.deleted_at && !row.revoked_at;
@@ -124,8 +124,8 @@ export async function agents(c, options) {
     && state.identity.workspace_id === c.workspaceId && state.identity.app_npub === c.appNpub, 'Invalid workspace');
   const caps = await c.request('GET', c.base + '/capabilities');
   check(caps.contract === 'app-data-v5' && caps.app_slug === 'ambulando' && caps.ready === true
-    && caps.manifest_sha256 === digest && caps.storage_manifest_sha256 === digest
-    && String(caps.manifest_version) === '7' && String(caps.storage_manifest_version) === '7'
+    && caps.manifest_sha256 === digest && caps.storage_manifest_sha256 === ROUTINES_SUPPORTED_STORAGE[caps.storage_manifest_version]
+    && String(caps.manifest_version) === '7' && ['7', '8'].includes(String(caps.storage_manifest_version))
     && caps.read_profile?.verified === true && String(caps.read_profile.version) === '7'
     && caps.features?.includes('atomic_batch')
     && ['agent_machines', 'agent_editions'].every(name => caps.tables.some(t => t.name === name

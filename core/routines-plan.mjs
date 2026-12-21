@@ -12,6 +12,7 @@ export const ROUTINES_AGENTS_MANIFEST_DIGEST = '2ab2003e2a4ec6eca74598be63bf9f88
 export const ROUTINES_SUPPORTED_STORAGE = Object.freeze({
   '6': ROUTINES_MANIFEST_DIGEST,
   '7': ROUTINES_AGENTS_MANIFEST_DIGEST,
+  '8': '7f490205ddfcfd5a486dda6809de9a965a705f5113cb68ea0e4beefcdaf8dc09',
 });
 export const EXPECTED_DATA_FIELD_TYPES = Object.freeze(['text', 'number', 'percentage', 'list']);
 export const STEP_DATA_MAX_BYTES = 524_288;

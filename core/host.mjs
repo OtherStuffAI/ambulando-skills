@@ -19,7 +19,8 @@
 //
 // Operations used here:
 //   hello        → agent, device, session routing context, operations, expires_at
-//   sign_nip98   {method,url,body_sha256,created_at,body_base64?,source_message_id?} → {authorization, app_npub}
+//   routine_step_data {body_base64} → {result}
+//   sign_nip98   {method,url,body_sha256,created_at,source_message_id?} → {authorization, app_npub}
 //                The host signs kind 27235 with exactly [u, method, payload?] at created_at.
 //   sign_message {workspace_id,channel_id,thread_id?,message_id?,revision?,mentions_sha256?,
 //                 body,created_at} → {event}
@@ -152,7 +153,13 @@ export function bridgeRequest(config, op, fields = {}, { timeoutMs = DEFAULT_TIM
       if (reply.ok === true) return finish(null, reply);
       const code = typeof reply.code === 'string' && /^[a-z0-9_]{1,64}$/.test(reply.code) ? reply.code : 'bridge_protocol';
       const message = typeof reply.message === 'string' ? reply.message.slice(0, 500) : `host bridge refused ${op}`;
-      finish(hostError(code, message, { op }));
+      finish(hostError(code, message, {
+        op,
+        ...(op === 'routine_step_data' && code === 'step_data_conflict' ? {
+          conflict: true, status: 409,
+          ...(Number.isSafeInteger(reply.current_revision) ? { details: { current_revision: reply.current_revision } } : {}),
+        } : {}),
+      }));
     });
     sock.on('end', () => finish(hostError('bridge_protocol', `host bridge closed the connection before answering ${op}`)));
   });
@@ -246,7 +253,7 @@ function requireCreatedAt(unsigned) {
 }
 
 /** Translate an unsigned NIP-98 event into a `sign_nip98` request, enforcing the session origin locally first. */
-export function nip98Request(unsigned, context, { sourceMessageId, bodyText } = {}) {
+export function nip98Request(unsigned, context, { sourceMessageId } = {}) {
   if ((unsigned.content ?? '') !== '') throw hostError('operation_denied', 'NIP-98 events have empty content');
   const tags = tagMap(unsigned.tags, ['u', 'method', 'payload']);
   const order = (unsigned.tags ?? []).map(tag => tag[0]).join(',');
@@ -262,13 +269,6 @@ export function nip98Request(unsigned, context, { sourceMessageId, bodyText } = 
   if (payload !== null && !HEX64.test(payload)) throw hostError('operation_denied', 'payload tag must be a sha256 hex digest');
   if (BODY_METHODS.has(method) && payload === null) throw hostError('operation_denied', `${method} requests must carry a payload hash`);
   const fields = { method, url: tags.get('u'), body_sha256: payload, created_at: requireCreatedAt(unsigned) };
-  const stepDataPath = `/api/v5/workspaces/${context.workspace_id}/apps/${context.app_npub}/execution/step-data`;
-  if (method === 'POST' && url.pathname === stepDataPath) {
-    if (typeof bodyText !== 'string' || sha256Hex(bodyText) !== payload) {
-      throw hostError('operation_denied', 'Step data signing requires the exact request body matching the payload digest');
-    }
-    fields.body_base64 = Buffer.from(bodyText, 'utf8').toString('base64');
-  }
   const storage = /^\/api\/v4\/storage\/([^/]+)\/content$/.exec(url.pathname);
   if (storage || sourceMessageId !== undefined) {
     if (!storage || method !== 'GET' || payload !== null || fields.url !== url.origin + url.pathname) {
@@ -366,7 +366,19 @@ export async function openHostSession(env = process.env, { request = bridgeReque
   checkSocket(config.socket);
   const hello = validateHello(await request(config, 'hello', {}, requestOptions), config);
   if (hello.expires_at !== null && hello.expires_at <= Math.floor(Date.now() / 1000)) throw hostError('session_expired', 'host bridge session has expired');
-  return { config, hello, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
+  async function stepData(body) {
+    if (!hello.operations.includes('routine_step_data')) {
+      throw hostError('unsupported_op', 'This host does not offer Routine step data');
+    }
+    const body_base64 = Buffer.from(JSON.stringify(body)).toString('base64');
+    const reply = await request(config, 'routine_step_data', { body_base64 }, requestOptions);
+    const { result } = reply;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw hostError('bridge_protocol', 'Missing Routine step data result');
+    }
+    return result;
+  }
+  return { config, hello, stepData, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
 }
 
 /** The `remote(args, ctx)` context for a host-launched job. Session routing supplies defaults only. */
@@ -383,6 +395,7 @@ export function remoteContext(session, { store = null, fetch } = {}) {
     task: context.task_id ?? null,
     triggerMessage: context.trigger_message_id ?? null,
     signEvent: session.signEvent,
+    stepData: session.stepData,
     store,
     ...(fetch ? { fetch } : {}),
     signer: 'host-bridge',

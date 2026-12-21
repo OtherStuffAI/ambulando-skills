@@ -419,10 +419,6 @@ export class RoutineNStackClient {
     return res?.row ?? res;
   }
 
-  async stepData(body) {
-    return this.request('POST', `${this.base}/execution/step-data`, { body });
-  }
-
   /** Read-only execution ledger page for one channel (`channel.read`); never admits or assigns. */
   async executionHistory(channelId, { limit = 20, cursor = null } = {}) {
     const body = { action: 'history', channel_id: normalizeUuid(channelId, 'channel'), limit };
@@ -465,6 +461,20 @@ export class RoutineNStackClient {
   }
 }
 
+function checkHostRouting(remoteCtx, flagBackend, flagWorkspace, flagAppNpub) {
+  if (remoteCtx.signer === 'host-bridge') {
+    if (flagBackend !== undefined && remoteCtx.backend && validateBackend(flagBackend) !== validateBackend(remoteCtx.backend)) {
+      throw new RoutinePlanError('scope_violation', '--backend does not match the active host bridge origin', { field: 'backend' });
+    }
+    if (flagWorkspace !== undefined && remoteCtx.workspace && normalizeUuid(flagWorkspace, 'workspace') !== normalizeUuid(remoteCtx.workspace, 'workspace')) {
+      throw new RoutinePlanError('scope_violation', '--workspace does not match the active host bridge workspace', { field: 'workspace' });
+    }
+    if (flagAppNpub !== undefined && remoteCtx.appNpub && flagAppNpub.trim() !== remoteCtx.appNpub) {
+      throw new RoutinePlanError('scope_violation', '--app-npub does not match the active host bridge app', { field: 'app_npub' });
+    }
+  }
+}
+
 /** Resolve transport for standalone Core OR managed Autopilot broker sessions. */
 export async function resolveRoutineClient({ flags = {}, remoteCtx = null, env = process.env, args = [], fetchImpl = globalThis.fetch } = {}) {
   const modeInfo = remoteCtx ? { mode: MODES.standalone } : detectMode(env, args);
@@ -475,17 +485,7 @@ export async function resolveRoutineClient({ flags = {}, remoteCtx = null, env =
     const flagBackend = textFlag(flags, 'backend');
     const flagWorkspace = textFlag(flags, 'workspace');
     const flagAppNpub = textFlag(flags, 'app_npub');
-    if (remoteCtx.signer === 'host-bridge') {
-      if (flagBackend !== undefined && remoteCtx.backend && validateBackend(flagBackend) !== validateBackend(remoteCtx.backend)) {
-        throw new RoutinePlanError('scope_violation', '--backend does not match the active host bridge origin', { field: 'backend' });
-      }
-      if (flagWorkspace !== undefined && remoteCtx.workspace && normalizeUuid(flagWorkspace, 'workspace') !== normalizeUuid(remoteCtx.workspace, 'workspace')) {
-        throw new RoutinePlanError('scope_violation', '--workspace does not match the active host bridge workspace', { field: 'workspace' });
-      }
-      if (flagAppNpub !== undefined && remoteCtx.appNpub && flagAppNpub.trim() !== remoteCtx.appNpub) {
-        throw new RoutinePlanError('scope_violation', '--app-npub does not match the active host bridge app', { field: 'app_npub' });
-      }
-    }
+    checkHostRouting(remoteCtx, flagBackend, flagWorkspace, flagAppNpub);
     const origin = flagBackend ?? remoteCtx.backend;
     const workspaceId = flagWorkspace ?? remoteCtx.workspace;
     const appNpub = flagAppNpub ?? remoteCtx.appNpub ?? DEFAULT_APP_NPUB;
@@ -500,10 +500,7 @@ export async function resolveRoutineClient({ flags = {}, remoteCtx = null, env =
       authorize: async ({ url, method, bodyText }) => {
         const tags = [['u', url], ['method', method]];
         if (['POST', 'PUT', 'PATCH'].includes(method)) tags.push(['payload', sha256Hex(bodyText ?? '')]);
-        const signer = remoteCtx.signer === 'host-bridge' && method === 'POST' && url.endsWith('/execution/step-data')
-          ? unsigned => remoteCtx.signEvent(unsigned, { bodyText })
-          : remoteCtx.signEvent;
-        const event = await signChecked(signer, { kind: NIP98_KIND, created_at: now(), tags, content: '', pubkey: pubkeyHex }, pubkeyHex);
+        const event = await signChecked(remoteCtx.signEvent, { kind: NIP98_KIND, created_at: now(), tags, content: '', pubkey: pubkeyHex }, pubkeyHex);
         return `Nostr ${Buffer.from(JSON.stringify(event), 'utf8').toString('base64')}`;
       },
     });
@@ -854,7 +851,12 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
       if (action !== 'set' && action !== 'get') {
         throw new RoutinePlanError('invalid_argument', 'use `ambulando routines step-data set` or `ambulando routines step-data get`');
       }
-      const client = await resolveRoutineClient({ flags, remoteCtx, env, args, fetchImpl });
+      const routine = remoteCtx?.routine;
+      if (remoteCtx?.signer !== 'host-bridge' || remoteCtx.job?.kind !== 'routine' || !remoteCtx.channel || !routine?.routineId ||
+          !routine.occurrenceId || !routine.stepKey || !routine.attemptId || !remoteCtx.stepData) {
+        throw new RoutinePlanError('missing_context', 'Step data requires an active Routine host job');
+      }
+      checkHostRouting(remoteCtx, textFlag(flags, 'backend'), textFlag(flags, 'workspace'), textFlag(flags, 'app_npub'));
       if (action === 'set') {
         const ctxInfo = resolveStepDataContext(flags, remoteCtx, { allowDifferentStep: false });
         if (!ctxInfo.stepKey) throw new RoutinePlanError('missing_context', 'step key is required (--step or Routine execution context)');
@@ -868,7 +870,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
           }
           expectedRevision = Number(revRaw);
         } else {
-          const current = await client.stepData({
+          const current = await remoteCtx.stepData({
             action: 'read',
             channel_id: ctxInfo.channelId,
             subject_id: ctxInfo.routineId,
@@ -878,7 +880,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
           });
           expectedRevision = Number.isInteger(current?.revision) ? current.revision : 0;
         }
-        const saved = await client.stepData({
+        const saved = await remoteCtx.stepData({
           action: 'write',
           channel_id: ctxInfo.channelId,
           subject_id: ctxInfo.routineId,
@@ -889,7 +891,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
           data: payload.data,
         });
         if (saved?.data_sha256 !== payload.sha256 || !Number.isInteger(saved?.revision)) {
-          throw new RoutinePlanError('write_unconfirmed', 'NStack step-data write receipt did not match submitted digest');
+          throw new RoutinePlanError('write_unconfirmed', 'Host step-data write receipt did not match submitted digest');
         }
         return {
           ok: true,
@@ -900,6 +902,10 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
 
       // action === 'get'
       const ctxInfo = resolveStepDataContext(flags, remoteCtx, { allowDifferentStep: true });
+      if (flags.all ? routine.repairOnly : ctxInfo.stepKey !== routine.stepKey &&
+          (routine.repairOnly || !routine.upstreamSteps?.includes(ctxInfo.stepKey))) {
+        throw new RoutinePlanError('scope_violation', 'Read outside the active Routine step scope');
+      }
       if (flags.all) {
         const conflicting = [];
         if (flags.step !== undefined) conflicting.push('--step');
@@ -909,7 +915,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
           throw new RoutinePlanError('invalid_argument', `--all cannot be combined with ${conflicting.join(', ')}`);
         }
         const includeData = !flags.no_data;
-        const listed = await client.stepData({
+        const listed = await remoteCtx.stepData({
           action: 'list',
           channel_id: ctxInfo.channelId,
           subject_id: ctxInfo.routineId,
@@ -930,7 +936,7 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         throw new RoutinePlanError('invalid_argument', '--no-data is only valid with --all');
       }
       if (!ctxInfo.stepKey) throw new RoutinePlanError('missing_context', 'step key is required (--step, --all, or Routine execution context)');
-      const readRes = await client.stepData({
+      const readRes = await remoteCtx.stepData({
         action: 'read',
         channel_id: ctxInfo.channelId,
         subject_id: ctxInfo.routineId,

@@ -208,19 +208,17 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
     const store = new Map();
     const seenRequests = [];
 
-    const mockFetch = async (url, init) => {
-      const body = init.body ? JSON.parse(init.body) : {};
-      seenRequests.push({ url, method: init.method, body });
-      assert.ok(url.endsWith(`/api/v5/workspaces/${WORKSPACE}/apps/${APP_NPUB}/execution/step-data`));
+    const stepData = async body => {
+      seenRequests.push({ body });
       if (body.action === 'list') {
         const steps = Array.from(store, ([step_key, { data, ...meta }]) =>
           ({ step_key, ...meta, ...(body.include_data ? { data } : {}) }));
-        return Response.json({ steps });
+        return { steps };
       }
       if (body.action === 'read') {
         const entry = store.get(body.step_key);
         if (!entry) {
-          return new Response(JSON.stringify({
+          return {
             occurrence_id: body.occurrence_id,
             step_key: body.step_key,
             found: false,
@@ -229,20 +227,20 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
             data_sha256: null,
             size_bytes: 0,
             attempts: [],
-          }), { status: 200, headers: { 'content-type': 'application/json' } });
+          };
         }
-        return new Response(JSON.stringify({
+        return {
           occurrence_id: body.occurrence_id,
           step_key: body.step_key,
           found: true,
           ...entry,
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
+        };
       }
       if (body.action === 'write') {
         const prev = store.get(body.step_key);
         const curRev = prev ? prev.revision : 0;
         if (body.expected_revision !== curRev) {
-          return new Response(JSON.stringify({ code: 'step_data_conflict', current_revision: curRev }), { status: 409 });
+          throw Object.assign(new Error('stale'), { code: 'step_data_conflict', status: 409, conflict: true, details: { current_revision: curRev } });
         }
         const canonical = canonicalJson(body.data);
         const entry = {
@@ -257,13 +255,13 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
           recorded_at: new Date().toISOString(),
         };
         store.set(body.step_key, entry);
-        return new Response(JSON.stringify({
+        return {
           occurrence_id: body.occurrence_id,
           step_key: body.step_key,
           ...entry,
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
+        };
       }
-      return new Response(JSON.stringify({ code: 'unavailable' }), { status: 404 });
+      throw new Error('unexpected operation');
     };
 
     const remoteCtx = {
@@ -274,7 +272,9 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
       channel: CHANNEL,
       signer: 'host-bridge',
       signEvent: async ev => signEvent(ev, agent.secret),
-      fetch: mockFetch,
+      job: { kind: 'routine' },
+      stepData,
+      fetch: () => assert.fail('unexpected HTTP request'),
       routine: {
         routineId: ROUTINE,
         versionId: VERSION,
@@ -312,7 +312,15 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
       assert.equal(seenRequests.at(-1).body.include_data, include);
       assert.deepEqual(listed.steps[0].data, include ? largeData : undefined);
     }
+    const unbound = await runRoutinesCommand(['routines', 'step-data', 'get'], { remoteCtx: { ...remoteCtx, routine: null } });
+    assert.equal(unbound.error.code, 'missing_context');
+    assert.equal((await get('--step', 'seed')).found, false);
     const before = seenRequests.length;
+    assert.equal((await get('--step', 'unrelated')).error.code, 'scope_violation');
+    remoteCtx.routine.repairOnly = true;
+    assert.equal((await get('--step', 'seed')).error.code, 'scope_violation');
+    assert.equal((await get('--all')).error.code, 'scope_violation');
+    remoteCtx.routine.repairOnly = false;
     for (const flags of [['--all', '--step', 'seed'], ['--all', '--out', 'unused'], ['--all', '--history'], ['--no-data']]) {
       assert.equal((await get(...flags)).error.code, 'invalid_argument');
     }
@@ -352,15 +360,18 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
     const overwriteRes = await runRoutinesCommand(['routines', 'step-data', 'get', '--step', 'extract_ideas', '--out', outFile], { remoteCtx });
     assert.equal(overwriteRes.ok, false);
 
-    // verifyRoutinesProfile accepts storage 7 behind read profile 6
+    for (const [version, digest] of [
+      ['7', '2ab2003e2a4ec6eca74598be63bf9f889925e124aa3c52f420fb3e6860a163f9'],
+      ['8', '7f490205ddfcfd5a486dda6809de9a965a705f5113cb68ea0e4beefcdaf8dc09'],
+    ])
     verifyRoutinesProfile({
       contract: 'app-data-v5',
       app_slug: 'ambulando',
       ready: true,
       manifest_version: '6',
-      storage_manifest_version: '7',
+      storage_manifest_version: version,
       manifest_sha256: '687eda7ca74f4dc323fb5510400b199b7c4d39afc58ce043bd33050fa91e724c',
-      storage_manifest_sha256: '2ab2003e2a4ec6eca74598be63bf9f889925e124aa3c52f420fb3e6860a163f9',
+      storage_manifest_sha256: digest,
       read_profile: { version: '6', verified: true, selection: 'x-nstack-app-data-manifest-version' },
       features: ['atomic_batch'],
       tables: [

@@ -496,19 +496,18 @@ test('host binds source message metadata to canonical attachment GETs only', () 
   assert.throws(() => sign(THREAD, content, 'DELETE'), { code: 'operation_denied' });
 });
 
-test('only scoped step-data POSTs carry exact UTF-8 bytes and fit a maximum-size write', () => {
-  const context = hello().context;
-  const path = `${ORIGIN}/api/v5/workspaces/${WS}/apps/${appNpub}/execution/step-data`;
-  const bodyText = JSON.stringify({ action: 'write', data: '🌏'.repeat(131070) });
-  const sign = (url, metadata) => nip98Request({
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['u', url], ['method', 'POST'], ['payload', sha256Hex(bodyText)]],
-  }, context, metadata);
-  const fields = sign(path, { bodyText });
-  assert.equal(fields.body_base64, Buffer.from(bodyText).toString('base64'));
-  assert.equal(MAX_FRAME_BYTES, 1024 * 1024);
-  assert.deepEqual(decodeFrame(encodeFrame(fields)), fields);
-  assert.throws(() => sign(path), { code: 'operation_denied' });
-  assert.throws(() => sign(path, { bodyText: bodyText + ' ' }), { code: 'operation_denied' });
-  assert.equal(sign(path.replace('step-data', 'history'), { bodyText }).body_base64, undefined);
+test('step data uses only the scoped host operation and fits a maximum write', async () => {
+  const old = remoteContext(await openHostSession(env()));
+  await assert.rejects(old.stepData({ action: 'read' }), { code: 'unsupported_op' });
+  handlers.hello = () => hello({ operations: [...hello().operations, 'routine_step_data'] });
+  const body = { action: 'write', data: '🌏'.repeat(131070) };
+  const result = { revision: 1 };
+  handlers.routine_step_data = req => {
+    assert.deepEqual(JSON.parse(Buffer.from(req.body_base64, 'base64')), body);
+    return { v: 1, ok: true, result };
+  };
+  const ctx = remoteContext(await openHostSession(env()));
+  assert.deepEqual(await ctx.stepData(body), result);
+  handlers.routine_step_data = () => ({ v: 1, ok: false, code: 'step_data_conflict', current_revision: 2 });
+  await assert.rejects(ctx.stepData(body), { status: 409, conflict: true, details: { current_revision: 2 } });
 });
