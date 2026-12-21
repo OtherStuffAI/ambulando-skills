@@ -248,6 +248,8 @@ export function commandInventory({ runtimeCommands, coreRemote = CORE_REMOTE_DEF
   };
   const modes = (host, managed, standalone) => ({ [MODES.host]: host, [MODES.managed]: managed, [MODES.standalone]: standalone });
 
+  add('nostr publish', { summary: 'Request Mac approval to publish a kind 1 note as the bound bot',
+    handlers: modes('host', null, null) });
   for (const [command, summary] of BUILTIN) add(command, { summary, handlers: modes('builtin', 'builtin', 'builtin') });
   for (const [command, summary] of runtime) {
     const managed = IDENTITY_FREE.has(command) ? 'core' : null;

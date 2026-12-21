@@ -384,7 +384,20 @@ export async function openHostSession(env = process.env, { request = bridgeReque
     }
     return result;
   }
-  return { config, hello, stepData, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
+  async function publishNote(content) {
+    if (!hello.operations.includes('nostr_publish')) {
+      throw hostError('host_bridge_only', 'This host offers no approved Nostr publish operation.');
+    }
+    // Only the host may obtain consent, recheck the binding and publish. Never retry.
+    const { result } = await request(config, 'nostr_publish', { content }, requestOptions);
+    const { event_id, relays } = result ?? {};
+    if (typeof event_id !== 'string' || !HEX64.test(event_id) || !Array.isArray(relays) ||
+        !relays.length || !relays.every(value => typeof value === 'string' && value.trim())) {
+      throw hostError('bridge_protocol', 'Invalid host publication receipt. Publication status unknown.');
+    }
+    return { event_id, relays };
+  }
+  return { config, hello, stepData, publishNote, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
 }
 
 /** The `remote(args, ctx)` context for a host-launched job. Session routing supplies defaults only. */
@@ -540,7 +553,15 @@ export async function runHost(args, io = {}) {
       return EXIT.ok;
     }
     if (argv[0] === 'nostr' && argv[1] === 'publish') {
-      return fail(hostError('host_bridge_only', 'This Mac bridge client has no approved Nostr publish operation. No event was signed or sent.'));
+      const values = argv.slice(2);
+      if (values.at(-1) === '--json') values.pop();
+      if (values[0] === '--content') values.shift();
+      const [content] = values;
+      if (values.length !== 1 || !content.trim() || content.startsWith('-')) {
+        return fail(hostError('usage', 'Usage: ambulando nostr publish [--content] "text" [--json]'));
+      }
+      out(JSON.stringify({ ok: true, result: await session.publishNote(content) }));
+      return EXIT.ok;
     }
     const local = isLocalRead(argv);
     if (local && argv.some(a => a === '--as' || a.startsWith('--as='))) {

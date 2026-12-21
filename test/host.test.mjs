@@ -413,9 +413,9 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
   const root = seededHome();
   const notification = `notif:${WS}:${JOB}`;
   handlers.hello = () => hello({ context: { ...hello().context, job_id: notification } });
-  const bin = fileURLToPath(new URL('../bin/ambulando.mjs', import.meta.url));
-  const run = args => new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [bin, ...args], {
+  const bin = process.env.TEST_AMBULANDO_BIN ?? fileURLToPath(new URL('../bin/ambulando.mjs', import.meta.url));
+  const run = (args, mock) => new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [...(mock ? ['--import', 'data:text/javascript,' + encodeURIComponent(mock)] : []), bin, ...args], {
       env: { PATH: process.env.PATH, HOME: root, AMBULANDO_HOME: root, ...env() },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -430,7 +430,7 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     assert.equal(r.code, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).context.workspace_id, WS);
     assert.equal(JSON.parse(r.stdout).context.job_id, notification);
-    r = await run(['nostr', 'publish']);
+    r = await run(['nostr', 'publish', 'note']);
     assert.equal(r.code, EXIT.unavailable);
     assert.match(r.stderr, /no approved Nostr publish/);
     r = await run(['query', '--json', 'SELECT id FROM tasks ORDER BY id']);
@@ -452,6 +452,43 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     r = await run(['flightdeck', 'doc', 'get', JOB, '--json']);
     assert.equal(r.code, EXIT.denied);
     assert.equal(seen.at(-1).url, `${ORIGIN}/api/v4/flightdeck-pg/workspaces/${WS}/docs/${JOB}/body`);
+    delete handlers.sign_nip98;
+    const data = JSON.stringify({ format: 'document_content_v1', content_model: { content: 'sample 🌏' } });
+    const body = { encoding: 'base64', base64_data: Buffer.from(data).toString('base64') };
+    const mock = 'globalThis.fetch = async () => Response.json(' + JSON.stringify({ body }) + ')';
+    r = await run(['flightdeck', 'doc', 'get', JOB, '--json'], mock);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).content, 'sample 🌏');
+    assert.equal(seen.at(-1).url, ORIGIN + '/api/v4/flightdeck-pg/workspaces/' + WS + '/docs/' + JOB + '/body');
+
+    r = await run(['flightdeck', 'doc', 'get', JOB, '--json'],
+      'globalThis.fetch = async () => { throw new TypeError("offline") }');
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).stale, true);
+    assert.equal(JSON.parse(r.stdout).content, 'sample 🌏');
+
+    handlers.hello = () => hello({ operations: ['hello', 'nostr_publish'] });
+    const content = '  exact 🌏\ntext  ';
+    const result = { event_id: 'a'.repeat(64), relays: ['wss://relay.invalid'] };
+    handlers.nostr_publish = () => ({ v: 1, ok: true, result });
+    for (const args of [['--content', content], [content, '--json']]) {
+      r = await run(['nostr', 'publish', ...args]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), { ok: true, result });
+      assert.deepEqual(seen.at(-1), { v: 1, session: TOKEN, op: 'nostr_publish', content });
+    }
+    for (const args of [[], ['  '], ['--content', content, '--relay', 'x'], [content, '--kind', '1'], ['--pubkey', 'x']]) {
+      assert.equal((await run(['nostr', 'publish', ...args])).code, EXIT.usage);
+    }
+    assert.equal(seen.filter(x => x.op === 'nostr_publish').length, 2);
+    handlers.nostr_publish = () => ({ v: 1, ok: false, code: 'operation_denied', message: 'Rejected' });
+    r = await run(['nostr', 'publish', content]);
+    assert.equal(r.code, EXIT.denied);
+    assert.equal(r.stdout, '');
+    for (const relays of [[], [false]]) {
+      handlers.nostr_publish = () => ({ v: 1, ok: true, result: { ...result, relays } });
+      assert.equal((await run(['nostr', 'publish', content])).code, EXIT.unavailable);
+    }
     assert.ok(!existsSync(join(root, 'identities', agent.npub, 'vault')), 'no local key material was created');
   } finally { rmSync(root, { recursive: true, force: true }); reset(); }
 });

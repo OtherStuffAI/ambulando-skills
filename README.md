@@ -130,7 +130,15 @@ In a Mac host job, use `ambulando flightdeck doc get <id>` to read the body
 and captured edit base. Use `doc show <id>` for metadata. If the host denies
 filesystem access to the cache, online reads can still succeed with
 `cache.stored` set to false. Local queries and sync need a writable, private
-`AMBULANDO_HOME` supplied by the host. The bridge cannot publish Nostr notes.
+`AMBULANDO_HOME` supplied by the host.
+
+When the Mac host advertises `nostr_publish`, use
+`ambulando nostr publish --content "text"` or `ambulando nostr publish "text"`.
+Pass one quoted string. The host must show the exact kind 1 note for explicit
+user approval, recheck the session and bound bot, and publish only to configured
+relays. The CLI accepts no signer or relay options. Success includes
+`result.event_id` and only relays that acknowledged the event in `result.relays`.
+After a timeout, check publication status before retrying.
 
 Compatibility limits:
 
