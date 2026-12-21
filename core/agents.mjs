@@ -78,9 +78,26 @@ async function assignment(c, root, members, owner, caller) {
   };
 }
 
+async function machineRows(c) {
+  const rows = [];
+  let after;
+  for (let page = 0; page < 50; page++) {
+    const result = await c.request('POST', `${c.base}/tables/agent_machines/query`, {
+      body: { limit: 200, ...(after && { after }) },
+    });
+    const batch = result?.rows ?? result?.items;
+    check(Array.isArray(batch), 'Invalid machine page');
+    rows.push(...batch.filter(row => row && row.deleted_at == null));
+    after = result.next_cursor ?? result.after;
+    if (!after && !result.has_more) return rows;
+    check(after && batch.length, 'Incomplete machine list');
+  }
+  throw new Error('Incomplete machine list');
+}
+
 async function machines(c, owner) {
   const latest = new Map();
-  for (const row of await c.queryAll('agent_machines')) {
+  for (const row of await machineRows(c)) {
     if (row.owner_id !== owner || row.created_by_actor_id !== owner) continue;
     check(active(row) && row.workspace_id === c.workspaceId && row.created_at && normalizeUuid(row.id, 'row'), 'Invalid machine scope');
     const previous = latest.get(row.binding_id);
@@ -121,7 +138,9 @@ export async function agents(c, options) {
   const delegated = owner.actor_id !== caller.actor_id;
   if (!options) return { machines: await machines(c, owner.actor_id) };
   const { name, machine, model } = options;
-  check(name && name.trim() === name && name.length <= 80 && !/\p{Cc}/u.test(name), 'Invalid name');
+  check(name && name.trim() === name && name.isWellFormed()
+    && !/[\p{Cc}\p{Cf}]/u.test(name)
+    && Array.from(new Intl.Segmenter().segment(name)).length <= 80, 'Invalid name');
   const parts = /^(pi|claude_code|codex|opencode|antigravity)(?:\/([a-zA-Z0-9][\w.:/@+-]{0,127}))?$/.exec(model);
   check(parts, 'Use a reported harness or harness/model');
   const recheck = delegated && await assignment(c, root, members, owner, caller);

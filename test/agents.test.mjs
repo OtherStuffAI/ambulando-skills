@@ -4,7 +4,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { agents } from '../core/agents.mjs';
 import { ROUTINES_AGENTS_MANIFEST_DIGEST as digest } from '../core/routines-plan.mjs';
 
-function fixture(change = '') {
+function fixture(change = '', pages = 1) {
   const workspace_id = randomUUID();
   const owner = randomUUID();
   const caller = randomUUID();
@@ -31,12 +31,13 @@ function fixture(change = '') {
   const writes = [];
   const client = {
     workspaceId: workspace_id, base: '/v7', appNpub: 'app', agentNpub: 'caller',
-    async queryAll(table) {
-      assert.equal(table, 'agent_machines');
-      return [row, { ...row, id: randomUUID(), created_at: '2026-02-01',
-        payload: { ...row.payload, offered: change !== 'disabled' } }];
-    },
     async request(method, path, { body } = {}) {
+      if (path === '/v7/tables/agent_machines/query') {
+        const page = (body.after ?? 0) + 1;
+        return { rows: [row, { ...row, id: randomUUID(), created_at: '2026-02-01',
+          payload: { ...row.payload, offered: change !== 'disabled' } }],
+          next_cursor: page < pages ? page : null };
+      }
       if (method === 'POST') {
         writes.push(body);
         assert.equal(path, '/v7/batch');
@@ -92,4 +93,22 @@ test('owner retains access without delegated opt-in', async () => {
   const { client, options } = fixture('disabled');
   client.agentNpub = 'owner';
   assert.equal((await agents(client, options)).submitted, true);
+});
+
+test('Mac name rules reject format and control characters and count graphemes', async () => {
+  const { client, options, writes } = fixture();
+  for (const name of ['A\u200bB', 'A\u0007B', '😀'.repeat(81)]) {
+    await assert.rejects(agents(client, { ...options, name }), /Invalid name/);
+  }
+  assert.deepEqual(writes, []);
+  assert.equal((await agents(client, { ...options, name: '😀'.repeat(80) })).submitted, true);
+});
+
+test('machine list must finish within 50 pages before listing or submitting', async () => {
+  const { client, options, writes } = fixture('', 51);
+  await assert.rejects(agents(client), /Incomplete machine list/);
+  await assert.rejects(agents(client, options), /Incomplete machine list/);
+  assert.deepEqual(writes, []);
+  const exact = fixture('', 50);
+  assert.equal((await agents(exact.client, exact.options)).submitted, true);
 });
