@@ -40,7 +40,7 @@ export const PROTOCOL_VERSION = 1;
 export const MAX_FRAME_BYTES = 512 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const NIP98_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-export const JOB_KINDS = Object.freeze(['chat', 'task', 'local']);
+export const JOB_KINDS = Object.freeze(['chat', 'task', 'local', 'routine']);
 
 // sysexits-style codes so harnesses can tell a refusal from an outage.
 export const EXIT = Object.freeze({ ok: 0, error: 1, usage: 2, unavailable: 69, denied: 77 });
@@ -177,9 +177,32 @@ export function validateHello(reply, config) {
       context.workspace_id = requireId(raw.workspace_id, 'workspace_id');
       context.app_npub = normalizePublicKey(raw.app_npub).npub;
     }
-    for (const field of ['scope_id', 'channel_id', 'thread_id', 'task_id', 'trigger_message_id']) {
+    for (const field of ['scope_id', 'channel_id', 'thread_id', 'task_id', 'trigger_message_id',
+      'routine_id', 'version_id', 'occurrence_id', 'attempt_id']) {
       const id = optionalId(raw[field], field);
       if (id) context[field] = id;
+    }
+    if (raw.step_key !== undefined && raw.step_key !== null) {
+      if (typeof raw.step_key !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(raw.step_key)) {
+        throw new Error('step_key must be a valid routine step key');
+      }
+      context.step_key = raw.step_key;
+    }
+    if (raw.attempt_no !== undefined && raw.attempt_no !== null) {
+      if (!Number.isInteger(raw.attempt_no) || raw.attempt_no < 1) {
+        throw new Error('attempt_no must be a positive integer');
+      }
+      context.attempt_no = raw.attempt_no;
+    }
+    if (raw.upstream_steps !== undefined && raw.upstream_steps !== null) {
+      if (!Array.isArray(raw.upstream_steps) || !raw.upstream_steps.every(s => typeof s === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(s))) {
+        throw new Error('upstream_steps must be an array of routine step keys');
+      }
+      context.upstream_steps = [...raw.upstream_steps];
+    }
+    if (raw.repair_only !== undefined && raw.repair_only !== null) {
+      if (typeof raw.repair_only !== 'boolean') throw new Error('repair_only must be a boolean');
+      context.repair_only = raw.repair_only;
     }
   } catch (error) {
     throw hostError('bridge_protocol', `host bridge session context is invalid: ${error.message}`);
@@ -358,6 +381,18 @@ export function remoteContext(session, { store = null, fetch } = {}) {
     signer: 'host-bridge',
     device: session.hello.device,
     job: { id: context.job_id, kind: context.job_kind },
+    ...(context.routine_id || context.occurrence_id || context.step_key || context.attempt_id ? {
+      routine: {
+        routineId: context.routine_id ?? null,
+        versionId: context.version_id ?? null,
+        occurrenceId: context.occurrence_id ?? null,
+        stepKey: context.step_key ?? null,
+        attemptId: context.attempt_id ?? null,
+        attemptNo: context.attempt_no ?? null,
+        upstreamSteps: context.upstream_steps ?? [],
+        repairOnly: context.repair_only === true,
+      },
+    } : {}),
   };
 }
 

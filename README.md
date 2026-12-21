@@ -140,13 +140,18 @@ Compatibility limits:
   The skills document the managed-session spellings.
 - Session messaging and metadata (`clis/sessions.ts send`, `queue-add`,
   `metadata-update`) are not packaged. Run them from an Autopilot checkout.
-- Routine authoring and editing: `ambulando-cli routines` (`list`, `show`, `validate`,
-  `preview`, `create`, `edit`, `propose`, `runs`, plus singular `routine` aliases)
+- Routine authoring, editing and step data: `ambulando-cli routines` (`list`, `show`,
+  `validate`, `preview`, `create`, `edit`, `propose`, `runs`, `step-data set`,
+  `step-data get`, plus singular `routine` aliases)
   authors and round-trips canonical NStack App Data v5 (manifest v6) Routine
   definitions shared with the Mac and Android visual builders. Edits preserve
   unknown `config_json` fields and extra triggers, fail closed on unsupported
   step/trigger kinds or invalid dependency graphs,
   and return native references (`@[Routine Name](mention:routine:<uuid>)`).
+  During an active Routine run, agents save structured step JSON (up to 512 KiB)
+  with `ambulando-cli routines step-data set` and read authorized upstream step
+  data with `ambulando-cli routines step-data get`; execution context is
+  auto-resolved from the trusted host bridge.
   Human and agent editions require no review. New scheduled Routines start paused. Saving a version never assigns
   execution or enables scheduling. List and show report `approval_required: false`
   in place of `approved` and `decision_id`. Historical records remain in NStack.

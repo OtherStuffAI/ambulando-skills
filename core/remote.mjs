@@ -558,7 +558,7 @@ export function remoteCommands() {
   const routines = ROUTINE_SUBCOMMANDS.map(([name, summary]) => ({
     name,
     summary,
-    mutation: ['routines create', 'routines edit', 'routines propose'].includes(name),
+    mutation: ['routines create', 'routines edit', 'routines propose', 'routines step-data set'].includes(name),
     requires_network: !['routines validate'].includes(name),
   }));
   return [...base, ...routines];

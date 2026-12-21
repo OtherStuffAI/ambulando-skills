@@ -8,6 +8,13 @@ import { npubDecode } from './identity.mjs';
 export const ROUTINES_APP_SLUG = 'ambulando';
 export const ROUTINES_MANIFEST_VERSION = '6';
 export const ROUTINES_MANIFEST_DIGEST = '687eda7ca74f4dc323fb5510400b199b7c4d39afc58ce043bd33050fa91e724c';
+export const ROUTINES_AGENTS_MANIFEST_DIGEST = '2ab2003e2a4ec6eca74598be63bf9f889925e124aa3c52f420fb3e6860a163f9';
+export const ROUTINES_SUPPORTED_STORAGE = Object.freeze({
+  '6': ROUTINES_MANIFEST_DIGEST,
+  '7': ROUTINES_AGENTS_MANIFEST_DIGEST,
+});
+export const EXPECTED_DATA_FIELD_TYPES = Object.freeze(['text', 'number', 'percentage', 'list']);
+export const STEP_DATA_MAX_BYTES = 524_288;
 export const ROUTINES_REQUIRED_TABLES = Object.freeze([
   'routines',
   'routine_versions',
@@ -66,6 +73,7 @@ const KNOWN_STEP_CONFIG_KEYS = new Set([
   'sha256',
   'child_subject_id',
   'child_version_id',
+  'expected_data',
 ]);
 const KNOWN_SCHEDULE_KEYS = new Set(['timezone', 'weekdays', 'hour', 'minute', 'missed', 'runs']);
 
@@ -163,6 +171,178 @@ function extractExtraKeys(obj, knownKeys) {
     if (!knownKeys.has(k) && v !== undefined) extra[k] = structuredClone(v);
   }
   return extra;
+}
+
+function validateExpectedSchemaNode(node, path, depth = 0) {
+  if (depth > 16 || !isPlainObject(node)) {
+    throw new RoutinePlanError('invalid_definition', `${path}: schema node must be a bounded object (depth <= 16)`);
+  }
+  const allowedKeys = new Set([
+    'type', 'properties', 'required', 'additionalProperties',
+    'items', 'minItems', 'maxItems', 'minLength', 'maxLength', 'enum', 'minimum', 'maximum',
+  ]);
+  for (const k of Object.keys(node)) {
+    if (!allowedKeys.has(k)) {
+      throw new RoutinePlanError('invalid_definition', `${path}: unsupported schema keyword "${k}"`);
+    }
+  }
+  const validTypes = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null']);
+  if (!validTypes.has(node.type)) {
+    throw new RoutinePlanError('invalid_definition', `${path}: schema type must be one of object, array, string, number, integer, boolean, null`);
+  }
+  const out = { type: node.type };
+  if (node.type === 'object') {
+    if (node.properties !== undefined) {
+      if (!isPlainObject(node.properties)) throw new RoutinePlanError('invalid_definition', `${path}.properties must be an object`);
+      out.properties = {};
+      for (const [k, v] of Object.entries(node.properties)) {
+        if (!k || k.includes('\0') || k.length > 128) throw new RoutinePlanError('invalid_definition', `${path}.properties: invalid key`);
+        out.properties[k] = validateExpectedSchemaNode(v, `${path}.properties.${k}`, depth + 1);
+      }
+    }
+    if (node.required !== undefined) {
+      if (!Array.isArray(node.required) || !distinct(node.required) || !node.required.every(r => typeof r === 'string' && r.length > 0)) {
+        throw new RoutinePlanError('invalid_definition', `${path}.required must be distinct non-empty strings`);
+      }
+      out.required = [...node.required];
+    }
+    if (node.additionalProperties !== undefined) {
+      if (typeof node.additionalProperties !== 'boolean') {
+        throw new RoutinePlanError('invalid_definition', `${path}.additionalProperties must be a boolean`);
+      }
+      out.additionalProperties = node.additionalProperties;
+    }
+  } else if (node.type === 'array') {
+    if (node.items !== undefined) {
+      out.items = validateExpectedSchemaNode(node.items, `${path}.items`, depth + 1);
+    }
+    if (node.minItems !== undefined) {
+      if (!Number.isInteger(node.minItems) || node.minItems < 0) throw new RoutinePlanError('invalid_definition', `${path}.minItems must be >= 0`);
+      out.minItems = node.minItems;
+    }
+    if (node.maxItems !== undefined) {
+      if (!Number.isInteger(node.maxItems) || node.maxItems < 0) throw new RoutinePlanError('invalid_definition', `${path}.maxItems must be >= 0`);
+      out.maxItems = node.maxItems;
+    }
+  } else if (node.type === 'string') {
+    if (node.minLength !== undefined) {
+      if (!Number.isInteger(node.minLength) || node.minLength < 0) throw new RoutinePlanError('invalid_definition', `${path}.minLength must be >= 0`);
+      out.minLength = node.minLength;
+    }
+    if (node.maxLength !== undefined) {
+      if (!Number.isInteger(node.maxLength) || node.maxLength < 0) throw new RoutinePlanError('invalid_definition', `${path}.maxLength must be >= 0`);
+      out.maxLength = node.maxLength;
+    }
+    if (node.enum !== undefined) {
+      if (!Array.isArray(node.enum) || !node.enum.length || !node.enum.every(v => typeof v === 'string')) {
+        throw new RoutinePlanError('invalid_definition', `${path}.enum must be a non-empty array of strings`);
+      }
+      out.enum = [...node.enum];
+    }
+  } else if (node.type === 'number' || node.type === 'integer') {
+    if (node.minimum !== undefined) {
+      if (typeof node.minimum !== 'number' || !Number.isFinite(node.minimum)) throw new RoutinePlanError('invalid_definition', `${path}.minimum must be finite`);
+      out.minimum = node.minimum;
+    }
+    if (node.maximum !== undefined) {
+      if (typeof node.maximum !== 'number' || !Number.isFinite(node.maximum)) throw new RoutinePlanError('invalid_definition', `${path}.maximum must be finite`);
+      out.maximum = node.maximum;
+    }
+    if (out.minimum !== undefined && out.maximum !== undefined && out.minimum > out.maximum) {
+      throw new RoutinePlanError('invalid_definition', `${path}: minimum cannot exceed maximum`);
+    }
+  }
+  return out;
+}
+
+export function deriveSchemaFromFields(fieldsList) {
+  const properties = {};
+  const required = [];
+  for (const f of fieldsList) {
+    if (f.type === 'text') properties[f.key] = { type: 'string' };
+    else if (f.type === 'number') properties[f.key] = { type: 'number' };
+    else if (f.type === 'percentage') properties[f.key] = { type: 'number', minimum: 0, maximum: 100 };
+    else if (f.type === 'list') properties[f.key] = { type: 'array', items: { type: 'string' } };
+    if (f.required !== false) required.push(f.key);
+  }
+  return { type: 'object', properties, ...(required.length ? { required } : {}) };
+}
+
+export function validateExpectedData(raw, stepKey) {
+  if (raw === undefined || raw === null) return null;
+  if (!isPlainObject(raw)) {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data must be an object`, { step_key: stepKey });
+  }
+  const allowed = new Set(['version', 'mode', 'fields', 'schema', 'validate', 'max_repair_attempts', 'repair_attempts']);
+  for (const k of Object.keys(raw)) {
+    if (!allowed.has(k)) {
+      throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data has unsupported key "${k}"`, { step_key: stepKey });
+    }
+  }
+  if (raw.version !== undefined && raw.version !== 1) {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.version must be 1`, { step_key: stepKey });
+  }
+  const mode = raw.mode ?? (raw.fields !== undefined ? 'fields' : 'advanced');
+  if (mode !== 'fields' && mode !== 'advanced') {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.mode must be "fields" or "advanced"`, { step_key: stepKey });
+  }
+  let normalizedFields;
+  if (raw.fields !== undefined) {
+    if (!Array.isArray(raw.fields) || raw.fields.length > 64) {
+      throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields must be an array (<= 64)`, { step_key: stepKey });
+    }
+    const seen = new Set();
+    normalizedFields = raw.fields.map((f, idx) => {
+      if (!isPlainObject(f)) throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields[${idx}] must be an object`);
+      if (typeof f.key !== 'string' || !KEY_RE.test(f.key) || seen.has(f.key)) {
+        throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields[${idx}].key must be a unique snake_case key`);
+      }
+      seen.add(f.key);
+      if (!EXPECTED_DATA_FIELD_TYPES.includes(f.type)) {
+        throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields[${idx}].type must be one of ${EXPECTED_DATA_FIELD_TYPES.join(', ')}`);
+      }
+      if (f.label !== undefined && (typeof f.label !== 'string' || !f.label.trim() || f.label.length > 80 || f.label.includes('\0'))) {
+        throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields[${idx}].label must be 1..80 chars`);
+      }
+      if (f.required !== undefined && typeof f.required !== 'boolean') {
+        throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields[${idx}].required must be a boolean`);
+      }
+      return {
+        key: f.key,
+        ...(f.label !== undefined ? { label: f.label } : {}),
+        type: f.type,
+        ...(f.required !== undefined ? { required: f.required } : {}),
+      };
+    });
+  }
+  if (mode === 'fields' && (!normalizedFields || normalizedFields.length === 0)) {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.fields must be non-empty in fields mode`, { step_key: stepKey });
+  }
+  let normalizedSchema;
+  if (raw.schema !== undefined) {
+    normalizedSchema = validateExpectedSchemaNode(raw.schema, `step.${stepKey}.expected_data.schema`);
+  } else if (mode === 'advanced') {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.schema is required in advanced mode`, { step_key: stepKey });
+  }
+  if (raw.validate !== undefined && typeof raw.validate !== 'boolean') {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.validate must be a boolean`, { step_key: stepKey });
+  }
+  const repairRaw = raw.max_repair_attempts !== undefined ? raw.max_repair_attempts : raw.repair_attempts;
+  if (raw.max_repair_attempts !== undefined && raw.repair_attempts !== undefined && raw.max_repair_attempts !== raw.repair_attempts) {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: conflicting max_repair_attempts and repair_attempts`, { step_key: stepKey });
+  }
+  if (repairRaw !== undefined && (typeof repairRaw !== 'number' || !Number.isInteger(repairRaw) || repairRaw < 0 || repairRaw > 1)) {
+    throw new RoutinePlanError('invalid_definition', `step ${stepKey}: expected_data.max_repair_attempts must be 0 or 1`, { step_key: stepKey });
+  }
+  return {
+    ...(raw.version !== undefined ? { version: raw.version } : {}),
+    mode,
+    ...(normalizedFields !== undefined ? { fields: normalizedFields } : {}),
+    ...(normalizedSchema !== undefined ? { schema: normalizedSchema } : {}),
+    ...(raw.validate !== undefined ? { validate: raw.validate } : {}),
+    ...(raw.max_repair_attempts !== undefined ? { max_repair_attempts: raw.max_repair_attempts } : {}),
+    ...(raw.max_repair_attempts === undefined && raw.repair_attempts !== undefined ? { repair_attempts: raw.repair_attempts } : {}),
+  };
 }
 
 function validateSchedule(schedule, extraConfig = {}) {
@@ -432,6 +612,17 @@ export function buildRoutinePlan(input, {
       }
     }
 
+    const expectedDataRaw = raw.expected_data !== undefined ? raw.expected_data : (parsedConfig.expected_data ?? null);
+    const expectedData = validateExpectedData(expectedDataRaw, key);
+    if (expectedData !== null) {
+      if (declaredKind !== 'agent') {
+        throw new RoutinePlanError('invalid_definition', `step ${key}: expected_data is only supported on agent steps`, { step_key: key });
+      }
+      if (provider === 'apple_on_device') {
+        throw new RoutinePlanError('invalid_definition', `step ${key}: expected_data requires a CLI-capable agent and cannot use apple_on_device`, { step_key: key });
+      }
+    }
+
     const step = {
       key,
       title,
@@ -444,6 +635,7 @@ export function buildRoutinePlan(input, {
       provider,
       action: null,
       functionSource,
+      expectedData,
       extraConfig,
     };
     if (actionRaw !== null) step.action = validateAction(actionRaw, step);
@@ -592,6 +784,7 @@ export function buildRoutinePlan(input, {
       configObj.sha256 = sha256Hex(step.functionSource);
     }
     if (step.provider !== null) configObj.provider = step.provider;
+    if (step.expectedData !== null) configObj.expected_data = step.expectedData;
     if (step.action !== null) {
       configObj.action = step.action;
       if (step.action.kind === 'trigger_routine') {
@@ -819,6 +1012,7 @@ export function applyRoutineEdit(existingPlan, patch, {
           ...s,
           key,
           step_key: key,
+          ...(s.expected_data === undefined && prior.expectedData !== null ? { expected_data: prior.expectedData } : {}),
           extra_config: {
             ...prior.extraConfig,
             ...(isPlainObject(s.extra_config) ? s.extra_config : {}),
@@ -837,6 +1031,7 @@ export function applyRoutineEdit(existingPlan, patch, {
         provider: s.provider,
         action: s.action,
         function_source: s.functionSource,
+        ...(s.expectedData !== null ? { expected_data: s.expectedData } : {}),
         extra_config: s.extraConfig,
       }));
 

@@ -52,6 +52,17 @@ ambulando-cli routines runs <routine-id> [--limit 20] --json
 
 `runs` returns `runs` (App Data `routine_runs` with their `step_results`) and `ledger` (the channel's execution history for this Routine). Each ledger entry's `outcome` holds the run `state`, `error`, `error_code` and `failed_step`, plus each step's `state`, `result` and `error`. Failed runs often have no `step_results` rows, so report errors from `ledger`. If `ledger.available` is `false`, report its `error.code`; do not describe the history as empty. The CLI only reads the ledger. It never admits, claims or assigns runs.
 
+## Step data during Routine execution
+
+Agents executing a Routine step save and read durable occurrence-scoped structured JSON (up to 512 KiB per step, independent of the 64 KiB run summary) through the Ambulando CLI (never an NStack CLI):
+
+```sh
+ambulando-cli routines step-data set --json-file <path> --json
+ambulando-cli routines step-data get --step <upstream-step-key> --json
+```
+
+Inside a Mac host-bridge Routine job, the CLI auto-resolves the active workspace, channel, Routine, occurrence, step and attempt from trusted host context, enforces optimistic revision checks and verifies `data_sha256` on both writes and reads. Upstream read checks are enforced server-side by NStack.
+
 ## Multi-agent sequential, parallel, and join format
 
 Each step specifies its own `agent` npub (`config_json.agent`), explicit `depends_on`, and `inputs` mapping variables to `<upstream_step_key>.result` (displayed in the UI as **Agent → Final reply**) or `input.<key>`.

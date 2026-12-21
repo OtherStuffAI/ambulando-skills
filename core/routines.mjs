@@ -10,12 +10,14 @@
 //   - Fails closed on unsupported step/trigger kinds, cycles, broken references, and stale versions.
 //   - Never writes `routine_decisions`, `routine_assignments`, or `/execution` assignments.
 //   - Returns native references `@[<Name>](mention:routine:<uuid>)`.
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import {
   ROUTINES_APP_SLUG,
   ROUTINES_MANIFEST_DIGEST,
   ROUTINES_MANIFEST_VERSION,
   ROUTINES_REQUIRED_TABLES,
+  ROUTINES_SUPPORTED_STORAGE,
+  STEP_DATA_MAX_BYTES,
   RoutinePlanError,
   applyRoutineEdit,
   buildRoutineBatchOps,
@@ -45,13 +47,15 @@ export const ROUTINE_SUBCOMMANDS = Object.freeze([
   ['routines edit', 'Edit an existing routine as the next version while preserving unknown fields and extra triggers'],
   ['routines propose', 'Create or promote a routine version into an immutable edition'],
   ['routines runs', 'Inspect routine run history, per-step results and errors'],
+  ['routines step-data set', 'Save structured JSON data for the active Routine step (auto-resolves execution context)'],
+  ['routines step-data get', 'Read saved structured JSON data for the active or upstream Routine step'],
 ]);
 
 /** Parse CLI argv into positionals and snake_case flags. */
 export function parseRoutineArgs(argv) {
   const positionals = [];
   const flags = {};
-  const boolFlags = new Set(['json', 'draft', 'propose', 'help', 'h', 'all']);
+  const boolFlags = new Set(['json', 'draft', 'propose', 'help', 'h', 'all', 'history']);
   for (let i = 0; i < argv.length; i++) {
     const token = String(argv[i]);
     if (token === '-h') { flags.help = true; continue; }
@@ -255,7 +259,7 @@ function buildPatchFromConvenienceFlags(flags, existingPlan) {
   return patch;
 }
 
-/** Verify NStack App Data v5 profile capabilities match pinned Ambulando Routines manifest v6. */
+/** Verify NStack App Data v5 profile capabilities match pinned Ambulando Routines manifest v6 (storage 6 or 7). */
 export function verifyRoutinesProfile(profile) {
   if (!profile || typeof profile !== 'object') {
     throw new RoutinePlanError('profile_unavailable', 'App Data capabilities response is missing');
@@ -263,13 +267,15 @@ export function verifyRoutinesProfile(profile) {
   const read = profile.read_profile;
   const features = Array.isArray(profile.features) ? profile.features : [];
   const tables = Array.isArray(profile.tables) ? profile.tables : [];
+  const storageVersion = String(profile.storage_manifest_version ?? '');
+  const expectedStorageDigest = ROUTINES_SUPPORTED_STORAGE[storageVersion];
   const okHeader = profile.contract === 'app-data-v5'
     && profile.app_slug === ROUTINES_APP_SLUG
     && profile.ready === true
     && String(profile.manifest_version) === ROUTINES_MANIFEST_VERSION
-    && String(profile.storage_manifest_version) === ROUTINES_MANIFEST_VERSION
+    && Boolean(expectedStorageDigest)
     && profile.manifest_sha256 === ROUTINES_MANIFEST_DIGEST
-    && profile.storage_manifest_sha256 === ROUTINES_MANIFEST_DIGEST
+    && profile.storage_manifest_sha256 === expectedStorageDigest
     && read?.verified === true
     && String(read?.version) === ROUTINES_MANIFEST_VERSION
     && read?.selection === 'x-nstack-app-data-manifest-version'
@@ -405,6 +411,10 @@ export class RoutineNStackClient {
   async getRow(table, key) {
     const res = await this.request('GET', `${this.base}/tables/${table}/rows/${normalizeUuid(key, 'key')}`);
     return res?.row ?? res;
+  }
+
+  async stepData(body) {
+    return this.request('POST', `${this.base}/execution/step-data`, { body });
   }
 
   /** Read-only execution ledger page for one channel (`channel.read`); never admits or assigns. */
@@ -555,6 +565,7 @@ function planToEditableDraft(plan) {
       ...(s.provider ? { provider: s.provider } : {}),
       ...(s.action ? { action: s.action } : {}),
       ...(s.functionSource !== null ? { function_source: s.functionSource } : {}),
+      ...(s.expectedData !== null ? { expected_data: s.expectedData } : {}),
       ...(Object.keys(s.extraConfig).length ? { extra_config: s.extraConfig } : {}),
     })),
     triggers: plan.triggers,
@@ -704,6 +715,97 @@ export function routinesHelp(prog = 'ambulando-cli') {
   ].join('\n');
 }
 
+const STEP_KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+function validateStepDataValue(value, depth = 0) {
+  if (depth > 32) throw new RoutinePlanError('invalid_step_data', 'step data exceeds maximum nesting depth of 32');
+  if (value === undefined) throw new RoutinePlanError('invalid_step_data', 'step data cannot be undefined');
+  if (value === null || typeof value === 'boolean') return;
+  if (typeof value === 'string') {
+    if (value.includes('\0')) throw new RoutinePlanError('invalid_step_data', 'step data strings cannot contain NUL bytes');
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) {
+      throw new RoutinePlanError('invalid_step_data', 'step data numbers must be finite and safe integers');
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) validateStepDataValue(item, depth + 1);
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if (k.includes('\0')) throw new RoutinePlanError('invalid_step_data', 'step data keys cannot contain NUL bytes');
+      if (v === undefined) continue;
+      validateStepDataValue(v, depth + 1);
+    }
+    return;
+  }
+  throw new RoutinePlanError('invalid_step_data', `unsupported value type in step data: ${typeof value}`);
+}
+
+async function loadStepDataPayload(flags) {
+  const filePath = textFlag(flags, 'json_file') ?? textFlag(flags, 'file');
+  const inlineRaw = textFlag(flags, 'json_data');
+  if (filePath && inlineRaw) {
+    throw new RoutinePlanError('invalid_argument', 'pass only one of --json-file or --json-data');
+  }
+  let raw;
+  if (filePath) {
+    raw = filePath === '-' ? await readStdinText() : await readFile(filePath, 'utf8');
+  } else if (inlineRaw !== undefined) {
+    raw = inlineRaw;
+  } else {
+    throw new RoutinePlanError('invalid_argument', 'routines step-data set requires --json-file <path> or --json-data <json>');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new RoutinePlanError('invalid_step_data', `invalid JSON step data: ${error.message}`);
+  }
+  validateStepDataValue(parsed);
+  const canonical = canonicalJson(parsed);
+  const sizeBytes = Buffer.byteLength(canonical, 'utf8');
+  if (sizeBytes < 1 || sizeBytes > STEP_DATA_MAX_BYTES) {
+    throw new RoutinePlanError('invalid_step_data', `step data canonical UTF-8 size (${sizeBytes} bytes) exceeds ${STEP_DATA_MAX_BYTES} bytes`);
+  }
+  return { data: parsed, sha256: sha256Hex(canonical), sizeBytes };
+}
+
+function resolveStepDataContext(flags, remoteCtx, { allowDifferentStep = false } = {}) {
+  const hostRoutine = remoteCtx?.signer === 'host-bridge' ? remoteCtx.routine ?? null : null;
+  const checkBound = (flagName, rawFlag, boundVal, normalizer) => {
+    const parsedFlag = rawFlag !== undefined ? normalizer(rawFlag, flagName) : null;
+    if (hostRoutine && boundVal) {
+      if (parsedFlag && parsedFlag !== boundVal) {
+        throw new RoutinePlanError('scope_violation', `--${flagName.replace(/_/g, '-')} does not match the active Routine execution context`, { field: flagName });
+      }
+      return boundVal;
+    }
+    return parsedFlag ?? boundVal ?? null;
+  };
+  const channelId = checkBound('channel', textFlag(flags, 'channel'), remoteCtx?.channel ?? null, normalizeUuid);
+  const routineId = checkBound('routine', textFlag(flags, 'routine') ?? textFlag(flags, 'subject'), hostRoutine?.routineId ?? null, normalizeUuid);
+  const occurrenceId = checkBound('occurrence', textFlag(flags, 'occurrence') ?? textFlag(flags, 'run'), hostRoutine?.occurrenceId ?? null, normalizeUuid);
+  const attemptId = checkBound('attempt', textFlag(flags, 'attempt'), hostRoutine?.attemptId ?? null, normalizeUuid);
+
+  const rawStep = textFlag(flags, 'step');
+  if (rawStep !== undefined && !STEP_KEY_RE.test(rawStep)) {
+    throw new RoutinePlanError('invalid_argument', `--step must be a valid snake_case step key`, { field: 'step' });
+  }
+  let stepKey = rawStep ?? hostRoutine?.stepKey ?? null;
+  if (!allowDifferentStep && hostRoutine?.stepKey && rawStep && rawStep !== hostRoutine.stepKey) {
+    throw new RoutinePlanError('scope_violation', `cannot write step "${rawStep}" from active step "${hostRoutine.stepKey}"`, { field: 'step' });
+  }
+  if (!channelId) throw new RoutinePlanError('missing_context', 'channel is required (--channel or Routine execution context)');
+  if (!routineId) throw new RoutinePlanError('missing_context', 'routine is required (--routine or Routine execution context)');
+  if (!occurrenceId) throw new RoutinePlanError('missing_context', 'occurrence is required (--occurrence or Routine execution context)');
+  return { channelId, routineId, occurrenceId, stepKey, attemptId, hostRoutine };
+}
+
 /**
  * Execute one `routines <subcommand>` (or singular `routine <subcommand>`) invocation.
  * Always resolves to a JSON-serializable object: `{ ok: true, ... }` or `{ ok: false, error: { code, message } }`.
@@ -717,6 +819,95 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
 
     if (!sub || sub === 'help' || flags.help) {
       return { ok: true, command: 'routines help', help: routinesHelp(), commands: ROUTINE_SUBCOMMANDS.map(([command, summary]) => ({ command, summary })) };
+    }
+
+    if (sub === 'step-data') {
+      const action = idArg;
+      if (action !== 'set' && action !== 'get') {
+        throw new RoutinePlanError('invalid_argument', 'use `ambulando routines step-data set` or `ambulando routines step-data get`');
+      }
+      const client = await resolveRoutineClient({ flags, remoteCtx, env, args, fetchImpl });
+      if (action === 'set') {
+        const ctxInfo = resolveStepDataContext(flags, remoteCtx, { allowDifferentStep: false });
+        if (!ctxInfo.stepKey) throw new RoutinePlanError('missing_context', 'step key is required (--step or Routine execution context)');
+        if (!ctxInfo.attemptId) throw new RoutinePlanError('missing_context', 'active attempt is required (--attempt or Routine execution context)');
+        const payload = await loadStepDataPayload(flags);
+        const revRaw = textFlag(flags, 'expected_revision');
+        let expectedRevision;
+        if (revRaw !== undefined) {
+          if (!/^(0|[1-9][0-9]*)$/.test(revRaw)) {
+            throw new RoutinePlanError('invalid_argument', '--expected-revision must be a non-negative integer', { field: 'expected_revision' });
+          }
+          expectedRevision = Number(revRaw);
+        } else {
+          const current = await client.stepData({
+            action: 'read',
+            channel_id: ctxInfo.channelId,
+            subject_id: ctxInfo.routineId,
+            occurrence_id: ctxInfo.occurrenceId,
+            step_key: ctxInfo.stepKey,
+            attempt_id: ctxInfo.attemptId,
+          });
+          expectedRevision = Number.isInteger(current?.revision) ? current.revision : 0;
+        }
+        const saved = await client.stepData({
+          action: 'write',
+          channel_id: ctxInfo.channelId,
+          subject_id: ctxInfo.routineId,
+          occurrence_id: ctxInfo.occurrenceId,
+          step_key: ctxInfo.stepKey,
+          attempt_id: ctxInfo.attemptId,
+          expected_revision: expectedRevision,
+          data: payload.data,
+        });
+        if (saved?.data_sha256 !== payload.sha256 || !Number.isInteger(saved?.revision)) {
+          throw new RoutinePlanError('write_unconfirmed', 'NStack step-data write receipt did not match submitted digest');
+        }
+        return {
+          ok: true,
+          command: 'routines step-data set',
+          ...saved,
+        };
+      }
+
+      // action === 'get'
+      const ctxInfo = resolveStepDataContext(flags, remoteCtx, { allowDifferentStep: true });
+      if (flags.all) {
+        const listed = await client.stepData({
+          action: 'list',
+          channel_id: ctxInfo.channelId,
+          subject_id: ctxInfo.routineId,
+          occurrence_id: ctxInfo.occurrenceId,
+          ...(ctxInfo.attemptId ? { attempt_id: ctxInfo.attemptId } : {}),
+          include_data: true,
+        });
+        for (const entry of listed?.steps ?? []) {
+          if (entry.data !== undefined && sha256Hex(canonicalJson(entry.data)) !== entry.data_sha256) {
+            throw new RoutinePlanError('invalid_response', `step "${entry.step_key}" data_sha256 verification failed`);
+          }
+        }
+        return { ok: true, command: 'routines step-data get', ...listed };
+      }
+      if (!ctxInfo.stepKey) throw new RoutinePlanError('missing_context', 'step key is required (--step, --all, or Routine execution context)');
+      const readRes = await client.stepData({
+        action: 'read',
+        channel_id: ctxInfo.channelId,
+        subject_id: ctxInfo.routineId,
+        occurrence_id: ctxInfo.occurrenceId,
+        step_key: ctxInfo.stepKey,
+        ...(ctxInfo.attemptId ? { attempt_id: ctxInfo.attemptId } : {}),
+        ...(flags.history ? { include_history: true } : {}),
+      });
+      if (readRes?.found === true) {
+        if (sha256Hex(canonicalJson(readRes.data)) !== readRes.data_sha256) {
+          throw new RoutinePlanError('invalid_response', `step "${ctxInfo.stepKey}" data_sha256 verification failed`);
+        }
+        const outPath = textFlag(flags, 'out');
+        if (outPath) {
+          await writeFile(outPath, `${JSON.stringify(readRes.data, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+        }
+      }
+      return { ok: true, command: 'routines step-data get', ...readRes };
     }
 
     if (sub === 'validate') {
