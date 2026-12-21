@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  EXIT, nip98Request, hostBridgeConfig, checkSocketPath, encodeFrame, decodeFrame, runHost, openHostSession, remoteContext, MAX_FRAME_BYTES,
+  EXIT, validateHello, nip98Request, hostBridgeConfig, checkSocketPath, encodeFrame, decodeFrame, runHost, openHostSession, remoteContext, MAX_FRAME_BYTES,
 } from '../core/host.mjs';
 import { generateSecret, publicKeyOf, signWithSecret, npubEncode } from '../core/identity.mjs';
 import { RemoteHttp } from '../core/remote-http.mjs';
@@ -139,6 +139,20 @@ test('host status reports agent, device and routing without the session token', 
   assert.equal(status.context.channel_id, CHANNEL);
   assert.ok(!h.out.join('').includes(TOKEN));
   assert.deepEqual([seen[0].v, seen[0].op, seen[0].session], [1, 'hello', TOKEN]);
+});
+
+test('hello preserves opaque job IDs while resource IDs stay strict', () => {
+  const check = fields => validateHello(hello({ context: { ...hello().context, ...fields } }), { agentNpub: agent.npub });
+  const notification = `notif:${WS}:${JOB}`;
+  for (const job_id of [JOB, notification, ' Mixed:Case ', 'é'.repeat(128)]) {
+    assert.equal(check({ job_id }).context.job_id, job_id);
+  }
+  for (const job_id of [undefined, null, 1, {}, [], '', '  ', 'a\n', 'a\0b', '\ud800', 'é'.repeat(129)]) {
+    assert.throws(() => check({ job_id }), { code: 'bridge_protocol' });
+  }
+  for (const field of ['workspace_id', 'channel_id', 'thread_id', 'task_id', 'routine_id', 'attempt_id']) {
+    assert.throws(() => check({ [field]: notification }), { code: 'bridge_protocol' });
+  }
 });
 
 test('hello is checked: agent mismatch, bad device fingerprint and expiry fail closed', async () => {
@@ -397,6 +411,8 @@ test('host local reads refuse other workspaces, backends, identities, schema esc
 test('host local reads through the real router and bin: AMBULANDO_HOME store, simulated helper, scoped results', async () => {
   reset();
   const root = seededHome();
+  const notification = `notif:${WS}:${JOB}`;
+  handlers.hello = () => hello({ context: { ...hello().context, job_id: notification } });
   const bin = fileURLToPath(new URL('../bin/ambulando.mjs', import.meta.url));
   const run = args => new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [bin, ...args], {
@@ -413,6 +429,7 @@ test('host local reads through the real router and bin: AMBULANDO_HOME store, si
     let r = await run(['flightdeck', 'context', '--json', '--bot-crypto']);
     assert.equal(r.code, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).context.workspace_id, WS);
+    assert.equal(JSON.parse(r.stdout).context.job_id, notification);
     r = await run(['query', '--json', 'SELECT id FROM tasks ORDER BY id']);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout).rows, [{ id: 't-bound' }]);

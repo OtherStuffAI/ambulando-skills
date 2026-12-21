@@ -2,6 +2,8 @@
 
 ## 0.3.0 (unreleased)
 
+- Preserve Mac bridge job IDs such as `notif:<binding UUID>:<notification UUID>` unchanged for correlation. Accept nonblank Unicode strings up to 256 UTF-8 bytes without controls or line separators. Resource UUID and workspace checks remain in force.
+
 - Document the `ambulando-cli` command structure without the `flightdeck` prefix, its routing order and compatibility limits, and the Node.js 22.13+ and Bun requirements.
 - Migrate packaged skill workflows to `ambulando-cli` commands with unchanged operation semantics. Task creation now uses `ambulando-cli task create` before falling back to a signed Tower request.
 - Keep `bun clis/sessions.ts` messaging and metadata commands as Autopilot checkout commands, because they are not packaged.

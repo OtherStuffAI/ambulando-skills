@@ -177,7 +177,13 @@ export function validateHello(reply, config) {
   const raw = reply.context;
   if (!raw || typeof raw !== 'object') throw hostError('bridge_protocol', 'host bridge hello has no session context');
   if (!JOB_KINDS.includes(raw.job_kind)) throw hostError('bridge_protocol', 'host bridge hello has an unknown job_kind');
-  const context = { job_id: requireId(raw.job_id, 'job_id'), job_kind: raw.job_kind };
+  // The Mac host also emits notif:<binding>:<notification> for correlation.
+  const jobId = raw.job_id;
+  if (typeof jobId !== 'string' || !jobId.trim() || Buffer.byteLength(jobId) > 256 ||
+      !jobId.isWellFormed() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(jobId)) {
+    throw hostError('bridge_protocol', 'host bridge hello has an invalid job_id');
+  }
+  const context = { job_id: jobId, job_kind: raw.job_kind };
   try {
     if (raw.origin !== undefined || raw.workspace_id !== undefined || raw.app_npub !== undefined) {
       context.origin = validateBackend(raw.origin);
