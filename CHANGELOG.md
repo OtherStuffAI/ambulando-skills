@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (local)
+
+- Keep machine discovery on verified storage v7–v9 and Routine reads on the v6 reader. Remote proposals, revisions and their event history require v9. The former direct draft flags are removed. See the managed Agents migration guide in README.md.
+
 ## 0.3.0 (unreleased)
 
 - Preserve Mac bridge job IDs such as `notif:<binding UUID>:<notification UUID>` unchanged for correlation. Accept nonblank Unicode strings up to 256 UTF-8 bytes without controls or line separators. Resource UUID and workspace checks remain in force.
