@@ -55,7 +55,7 @@ export const ROUTINE_SUBCOMMANDS = Object.freeze([
 export function parseRoutineArgs(argv) {
   const positionals = [];
   const flags = {};
-  const boolFlags = new Set(['json', 'draft', 'propose', 'help', 'h', 'all', 'history']);
+  const boolFlags = new Set(['json', 'draft', 'propose', 'help', 'h', 'all', 'history', 'no_data']);
   for (let i = 0; i < argv.length; i++) {
     const token = String(argv[i]);
     if (token === '-h') { flags.help = true; continue; }
@@ -369,9 +369,14 @@ export class RoutineNStackClient {
       const code = typeof payload?.code === 'string'
         ? payload.code
         : (typeof payload?.error === 'string' && /^[a-z0-9_]{1,128}$/.test(payload.error) ? payload.error : `http_${response.status}`);
+      const details = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? Object.fromEntries(Object.entries(payload).filter(([k]) => ['current_revision', 'attempt_state'].includes(k)))
+        : {};
       throw remoteError(code, typeof payload?.message === 'string' ? payload.message : (typeof payload?.error === 'string' ? payload.error : `NStack request failed (${response.status})`), {
         status: response.status,
         url,
+        ...(response.status === 409 ? { conflict: true } : {}),
+        ...(Object.keys(details).length ? { details } : {}),
       });
     }
     return payload;
@@ -466,9 +471,23 @@ export async function resolveRoutineClient({ flags = {}, remoteCtx = null, env =
   if (remoteCtx) {
     const pubkeyHex = npubToHex(remoteCtx.npub);
     const now = remoteCtx.now ?? (() => Math.floor(Date.now() / 1000));
-    const origin = textFlag(flags, 'backend') ?? remoteCtx.backend;
-    const workspaceId = textFlag(flags, 'workspace') ?? remoteCtx.workspace;
-    const appNpub = textFlag(flags, 'app_npub') ?? remoteCtx.appNpub ?? DEFAULT_APP_NPUB;
+    const flagBackend = textFlag(flags, 'backend');
+    const flagWorkspace = textFlag(flags, 'workspace');
+    const flagAppNpub = textFlag(flags, 'app_npub');
+    if (remoteCtx.signer === 'host-bridge') {
+      if (flagBackend !== undefined && remoteCtx.backend && validateBackend(flagBackend) !== validateBackend(remoteCtx.backend)) {
+        throw new RoutinePlanError('scope_violation', '--backend does not match the active host bridge origin', { field: 'backend' });
+      }
+      if (flagWorkspace !== undefined && remoteCtx.workspace && normalizeUuid(flagWorkspace, 'workspace') !== normalizeUuid(remoteCtx.workspace, 'workspace')) {
+        throw new RoutinePlanError('scope_violation', '--workspace does not match the active host bridge workspace', { field: 'workspace' });
+      }
+      if (flagAppNpub !== undefined && remoteCtx.appNpub && flagAppNpub.trim() !== remoteCtx.appNpub) {
+        throw new RoutinePlanError('scope_violation', '--app-npub does not match the active host bridge app', { field: 'app_npub' });
+      }
+    }
+    const origin = flagBackend ?? remoteCtx.backend;
+    const workspaceId = flagWorkspace ?? remoteCtx.workspace;
+    const appNpub = flagAppNpub ?? remoteCtx.appNpub ?? DEFAULT_APP_NPUB;
     if (!origin) throw new RoutinePlanError('missing_context', 'backend origin is required (--backend or enrolled identity backend)');
     if (!workspaceId) throw new RoutinePlanError('missing_context', 'workspace is required (--workspace or bound session workspace)');
     return new RoutineNStackClient({
@@ -640,6 +659,11 @@ function ledgerOutcome(result) {
       files: step?.files ?? null,
       error: step?.error ?? null,
       error_code: step?.error_code ?? null,
+      ...(step?.step_data !== undefined ? { step_data: step.step_data } : {}),
+      ...(step?.data_omitted !== undefined ? { data_omitted: step.data_omitted } : {}),
+      ...(step?.validation_errors !== undefined ? { validation_errors: step.validation_errors } : {}),
+      ...(step?.validation_errors_truncated !== undefined ? { validation_errors_truncated: step.validation_errors_truncated } : {}),
+      ...(step?.repair_attempted !== undefined ? { repair_attempted: step.repair_attempted } : {}),
     }))
     : [];
   return {
@@ -873,20 +897,33 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
       // action === 'get'
       const ctxInfo = resolveStepDataContext(flags, remoteCtx, { allowDifferentStep: true });
       if (flags.all) {
+        const conflicting = [];
+        if (flags.step !== undefined) conflicting.push('--step');
+        if (flags.out !== undefined) conflicting.push('--out');
+        if (flags.history) conflicting.push('--history');
+        if (conflicting.length) {
+          throw new RoutinePlanError('invalid_argument', `--all cannot be combined with ${conflicting.join(', ')}`);
+        }
+        const includeData = !flags.no_data;
         const listed = await client.stepData({
           action: 'list',
           channel_id: ctxInfo.channelId,
           subject_id: ctxInfo.routineId,
           occurrence_id: ctxInfo.occurrenceId,
           ...(ctxInfo.attemptId ? { attempt_id: ctxInfo.attemptId } : {}),
-          include_data: true,
+          include_data: includeData,
         });
-        for (const entry of listed?.steps ?? []) {
-          if (entry.data !== undefined && sha256Hex(canonicalJson(entry.data)) !== entry.data_sha256) {
-            throw new RoutinePlanError('invalid_response', `step "${entry.step_key}" data_sha256 verification failed`);
+        if (includeData) {
+          for (const entry of listed?.steps ?? []) {
+            if (entry.data !== undefined && sha256Hex(canonicalJson(entry.data)) !== entry.data_sha256) {
+              throw new RoutinePlanError('invalid_response', `step "${entry.step_key}" data_sha256 verification failed`);
+            }
           }
         }
         return { ok: true, command: 'routines step-data get', ...listed };
+      }
+      if (flags.no_data) {
+        throw new RoutinePlanError('invalid_argument', '--no-data is only valid with --all');
       }
       if (!ctxInfo.stepKey) throw new RoutinePlanError('missing_context', 'step key is required (--step, --all, or Routine execution context)');
       const readRes = await client.stepData({
@@ -1222,6 +1259,8 @@ export async function runRoutinesCommand(args, { remoteCtx = null, env = process
         ...(error.step_key ? { step_key: error.step_key } : {}),
         ...(error.missing_dependency ? { missing_dependency: error.missing_dependency } : {}),
         ...(error.cycle ? { cycle: error.cycle } : {}),
+        ...(error.conflict ? { conflict: true } : {}),
+        ...(error.details ? { details: error.details } : {}),
         ...(error.offline ? { offline: true } : {}),
       },
     };

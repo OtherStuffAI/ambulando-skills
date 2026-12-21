@@ -194,6 +194,13 @@ test('standalone: Core spelling goes to the runtime; declines never fall back to
   assert.equal(await main(['task', 'show', 'x', '--mentions-json', '[]'], ran.io), 0);
   assert.deepEqual(ran.runtimeCalls, [['tasks', 'show', 'x', '--mentions', '[]']]);
 
+  for (const root of ['routine', 'routines']) {
+    for (const action of ['get', 'set']) {
+      const missing = routed({ runtime: () => null });
+      assert.equal(await main([root, 'step-data', action, '--json'], missing.io), 69);
+      assert.equal(JSON.parse(missing.err[0]).code, 'no_identity');
+    }
+  }
   const declined = routed({ runtime: () => null });
   assert.equal(await main(['tasks', 'list', '--json'], declined.io), 69);
   assert.equal(JSON.parse(declined.err[0]).code, 'no_identity');

@@ -20,6 +20,19 @@ import {
   parseRoutineEdition,
   sha256Hex,
 } from '../core/routines-plan.mjs';
+import { validateExpectedData } from '../core/routines-plan.mjs';
+
+test('advanced schemas reject inverted bounds', () => {
+  for (const value of [
+    { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 0 },
+    { type: 'string', minLength: 1, maxLength: 0 },
+  ]) {
+    assert.throws(() => validateExpectedData({
+      mode: 'advanced', schema: { type: 'object', properties: { value } },
+    }, 'extract'), /cannot exceed/);
+  }
+});
+
 import { runRoutinesCommand, verifyRoutinesProfile } from '../core/routines.mjs';
 import { commandInventory } from '../core/router.mjs';
 
@@ -199,6 +212,11 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
       const body = init.body ? JSON.parse(init.body) : {};
       seenRequests.push({ url, method: init.method, body });
       assert.ok(url.endsWith(`/api/v5/workspaces/${WORKSPACE}/apps/${APP_NPUB}/execution/step-data`));
+      if (body.action === 'list') {
+        const steps = Array.from(store, ([step_key, { data, ...meta }]) =>
+          ({ step_key, ...meta, ...(body.include_data ? { data } : {}) }));
+        return Response.json({ steps });
+      }
       if (body.action === 'read') {
         const entry = store.get(body.step_key);
         if (!entry) {
@@ -286,6 +304,23 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
     assert.ok(setRes.size_bytes > 80_000);
     assert.equal(setRes.data_sha256, sha256Hex(canonicalJson(largeData)));
 
+    const get = (...flags) => runRoutinesCommand(['routines', 'step-data', 'get', ...flags], { remoteCtx });
+    for (const include of [true, false]) {
+      const listed = await get('--all', ...(include ? [] : ['--no-data']));
+      assert.equal(listed.ok, true);
+      assert.equal(seenRequests.at(-1).body.attempt_id, ATTEMPT);
+      assert.equal(seenRequests.at(-1).body.include_data, include);
+      assert.deepEqual(listed.steps[0].data, include ? largeData : undefined);
+    }
+    const before = seenRequests.length;
+    for (const flags of [['--all', '--step', 'seed'], ['--all', '--out', 'unused'], ['--all', '--history'], ['--no-data']]) {
+      assert.equal((await get(...flags)).error.code, 'invalid_argument');
+    }
+    for (const flags of [['--backend', 'https://other.example.test'], ['--workspace', randomUUID()], ['--app-npub', generateIdentity().npub]]) {
+      assert.equal((await get('--all', ...flags)).error.code, 'scope_violation');
+    }
+    assert.equal(seenRequests.length, before);
+
     // Stale expected_revision surfaces 409 conflict
     const staleRes = await runRoutinesCommand(
       ['routines', 'step-data', 'set', '--json-data', '{"ideas":["A"]}', '--expected-revision', '0'],
@@ -294,6 +329,8 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
     assert.equal(staleRes.ok, false);
     assert.equal(staleRes.error.code, 'step_data_conflict');
     assert.equal(staleRes.error.status, 409);
+    assert.equal(staleRes.error.conflict, true);
+    assert.equal(staleRes.error.details.current_revision, 1);
 
     // Host bridge refuses spoofing a different step on set
     const spoofStep = await runRoutinesCommand(

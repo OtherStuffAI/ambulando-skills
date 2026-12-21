@@ -224,6 +224,9 @@ function validateExpectedSchemaNode(node, path, depth = 0) {
       if (!Number.isInteger(node.maxItems) || node.maxItems < 0) throw new RoutinePlanError('invalid_definition', `${path}.maxItems must be >= 0`);
       out.maxItems = node.maxItems;
     }
+    if (out.minItems !== undefined && out.maxItems !== undefined && out.minItems > out.maxItems) {
+      throw new RoutinePlanError('invalid_definition', `${path}: minItems cannot exceed maxItems`);
+    }
   } else if (node.type === 'string') {
     if (node.minLength !== undefined) {
       if (!Number.isInteger(node.minLength) || node.minLength < 0) throw new RoutinePlanError('invalid_definition', `${path}.minLength must be >= 0`);
@@ -232,6 +235,9 @@ function validateExpectedSchemaNode(node, path, depth = 0) {
     if (node.maxLength !== undefined) {
       if (!Number.isInteger(node.maxLength) || node.maxLength < 0) throw new RoutinePlanError('invalid_definition', `${path}.maxLength must be >= 0`);
       out.maxLength = node.maxLength;
+    }
+    if (out.minLength !== undefined && out.maxLength !== undefined && out.minLength > out.maxLength) {
+      throw new RoutinePlanError('invalid_definition', `${path}: minLength cannot exceed maxLength`);
     }
     if (node.enum !== undefined) {
       if (!Array.isArray(node.enum) || !node.enum.length || !node.enum.every(v => typeof v === 'string')) {

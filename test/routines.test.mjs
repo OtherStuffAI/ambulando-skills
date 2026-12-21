@@ -683,7 +683,8 @@ test('runs reports ledger outcomes with per-step results and errors, and rejects
   const result = {
     state: 'failed', error: 'Briefer is not running on this Mac', error_code: 'agent_unavailable', failed_step: 'briefer',
     steps: {
-      reviewer: { state: 'succeeded', result: '3 repositories changed' },
+      reviewer: { state: 'succeeded', result: '3 repositories changed',
+        step_data: { stored_in_nstack: true }, data_omitted: true, repair_attempted: false, validation_errors: [] },
       briefer: { state: 'failed', error: 'Briefer is not running on this Mac', error_code: 'agent_unavailable' },
     },
   };
@@ -709,6 +710,9 @@ test('runs reports ledger outcomes with per-step results and errors, and rejects
   assert.equal(entry.trigger_kind, 'manual');
   assert.equal(entry.outcome.state, 'failed');
   assert.equal(entry.outcome.failed_step, 'briefer');
+  for (const field of ['step_data', 'data_omitted', 'repair_attempted', 'validation_errors']) {
+    assert.deepEqual(entry.outcome.steps[0][field], result.steps.reviewer[field]);
+  }
   assert.deepEqual(entry.outcome.steps.map(s => [s.step_key, s.state, s.error_code]),
     [['reviewer', 'succeeded', null], ['briefer', 'failed', 'agent_unavailable']]);
   assert.equal(mock.ledgerRequests[0].channel_id, CHANNEL_ID);

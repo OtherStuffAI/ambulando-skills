@@ -211,11 +211,16 @@ export function toCoreArgs(args, coreRemote = CORE_REMOTE_DEFAULT) {
   const known = new Set(coreRemote);
   let out = [...args];
   if (out[0] === FD) out = out.slice(1);
-  const pair = leadingPair(out);
-  if (pair && !known.has(pair)) {
-    const mapped = CORE_SPELLING[pair] ?? (OTHER_FORM.has(out[0]) && known.has(`${OTHER_FORM.get(out[0])} ${out[1]}`)
-      ? `${OTHER_FORM.get(out[0])} ${out[1]}` : null);
-    if (mapped) out = [...mapped.split(' '), ...out.slice(2)];
+  const triple = out[1] && !out[1].startsWith('-') && out[2] && !out[2].startsWith('-') ? `${out[0]} ${out[1]} ${out[2]}` : null;
+  if (triple && !known.has(triple) && OTHER_FORM.has(out[0]) && known.has(`${OTHER_FORM.get(out[0])} ${out[1]} ${out[2]}`)) {
+    out = [OTHER_FORM.get(out[0]), ...out.slice(1)];
+  } else {
+    const pair = leadingPair(out);
+    if (pair && !known.has(pair)) {
+      const mapped = CORE_SPELLING[pair] ?? (OTHER_FORM.has(out[0]) && known.has(`${OTHER_FORM.get(out[0])} ${out[1]}`)
+        ? `${OTHER_FORM.get(out[0])} ${out[1]}` : null);
+      if (mapped) out = [...mapped.split(' '), ...out.slice(2)];
+    }
   }
   return renameMentions(out, '--mentions');
 }
@@ -469,6 +474,16 @@ const commandName = args => {
   const end = args.findIndex(arg => arg.startsWith('-'));
   return (end < 0 ? args : args.slice(0, end)).slice(0, 2).join(' ');
 };
+const matchCoreRemote = (args, coreRemote) => {
+  const end = args.findIndex(arg => arg.startsWith('-'));
+  const words = end < 0 ? args : args.slice(0, end);
+  for (const width of [3, 2, 1]) {
+    if (words.length < width) continue;
+    const candidate = words.slice(0, width).join(' ');
+    if (coreRemote.includes(candidate)) return candidate;
+  }
+  return null;
+};
 /** True when bundled-client args name an operation the bundled client implements (or ask for its help). */
 function legacyKnows(legacyArgs) {
   if (legacyArgs[0] !== FD) return true;
@@ -637,8 +652,8 @@ export async function main(args, io = {}) {
         return fail(`${first} uses the standalone identity; in a managed session pass --as <npub> to select it.`, 'managed_session');
       }
       const coreRemote = io.coreRemote ?? await defaultCoreRemote();
-      const core = commandName(toCoreArgs(args, coreRemote));
-      if (coreRemote.includes(core)) {
+      const core = matchCoreRemote(toCoreArgs(args, coreRemote), coreRemote);
+      if (core) {
         return fail(`${core} is a standalone Core operation; in a managed session pass --as <npub> to run it with the standalone identity.`, 'managed_session');
       }
       // Unrecognised action in a bundled area: let the bundled client report its own usage.
@@ -660,16 +675,17 @@ export async function main(args, io = {}) {
     const coreArgs = toCoreArgs(withoutFlag(args, '--local'), coreRemote);
     const result = await runtimeRun(coreArgs, standaloneEnv(env));
     if (result.code !== undefined) return result.code;
-    const coreName = commandName(coreArgs);
+    const matchedCore = matchCoreRemote(coreArgs, coreRemote);
+    const coreName = matchedCore ?? commandName(coreArgs);
     // Operator-key compatibility: the bundled client accepts --key / WINGMAN_NSEC.
     if (operatorKey(args, env)) {
       const legacyArgs = toLegacyArgs(args);
       if (legacyArgs) return spawnLegacy(legacyArgs, true);
     }
-    if (result.missing && (coreRemote.includes(coreName) || RUNTIME_DEFAULT.some(([path]) => path.split(' ')[0] === coreArgs[0]))) {
+    if (result.missing && (matchedCore || RUNTIME_DEFAULT.some(([path]) => path.split(' ')[0] === coreArgs[0]))) {
       return fail(`${coreName} needs the Ambulando Core runtime, which is not installed.`, 'core_unavailable');
     }
-    if (coreRemote.includes(coreName) || RUNTIME_DEFAULT.some(([path]) => path.split(' ')[0] === coreArgs[0])) {
+    if (matchedCore || RUNTIME_DEFAULT.some(([path]) => path.split(' ')[0] === coreArgs[0])) {
       return fail(`${coreName} needs an enrolled identity. Run \`${prog} init\`, select one with --as <npub>, or run inside a managed session.`, 'no_identity');
     }
     if (toLegacyArgs(args)) {

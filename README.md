@@ -151,7 +151,10 @@ Compatibility limits:
   During an active Routine run, agents save structured step JSON (up to 512 KiB)
   with `ambulando-cli routines step-data set` and read authorized upstream step
   data with `ambulando-cli routines step-data get`; execution context is
-  auto-resolved from the trusted host bridge.
+  auto-resolved from the trusted host bridge. Use `ambulando-cli routines step-data get --all`
+  to list visible steps. For large runs add `--no-data` to list metadata, then
+  fetch individual steps with `--step <key>`. Use `--out` and `--history` only
+  for individual reads.
   Human and agent editions require no review. New scheduled Routines start paused. Saving a version never assigns
   execution or enables scheduling. List and show report `approval_required: false`
   in place of `approved` and `decision_id`. Historical records remain in NStack.
