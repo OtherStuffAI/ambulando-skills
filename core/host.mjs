@@ -127,7 +127,7 @@ export function decodeFrame(buffer) {
 }
 
 /** Send one request over a fresh connection and return the successful response; host errors are rethrown with their code. */
-export function bridgeRequest(config, op, fields = {}, { timeoutMs = DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
+export function bridgeRequest(config, op, fields = {}, { timeoutMs = op === 'nostr_publish' ? 90_000 : DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
   const frame = encodeFrame({ ...fields, v: PROTOCOL_VERSION, session: config.session, op });
   return new Promise((resolvePromise, reject) => {
     let settled = false;
@@ -389,7 +389,15 @@ export async function openHostSession(env = process.env, { request = bridgeReque
       throw hostError('host_bridge_only', 'This host offers no approved Nostr publish operation.');
     }
     // Only the host may obtain consent, recheck the binding and publish. Never retry.
-    const { result } = await request(config, 'nostr_publish', { content }, requestOptions);
+    let result;
+    try {
+      ({ result } = await request(config, 'nostr_publish', { content }, requestOptions));
+    } catch (error) {
+      if (['bridge_unavailable', 'bridge_protocol'].includes(error.code)) {
+        throw hostError(error.code, `${error.message}. Publication status unknown. Check delivery before retrying.`);
+      }
+      throw error;
+    }
     const { event_id, relays } = result ?? {};
     if (typeof event_id !== 'string' || !HEX64.test(event_id) || !Array.isArray(relays) ||
         !relays.length || !relays.every(value => typeof value === 'string' && value.trim())) {

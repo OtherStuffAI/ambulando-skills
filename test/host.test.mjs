@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
+import { createServer, Socket } from 'node:net';
 import { chmodSync, existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  EXIT, validateHello, nip98Request, hostBridgeConfig, checkSocketPath, encodeFrame, decodeFrame, runHost, openHostSession, remoteContext, MAX_FRAME_BYTES,
+  EXIT, bridgeRequest, validateHello, nip98Request, hostBridgeConfig, checkSocketPath, encodeFrame, decodeFrame, runHost, openHostSession, remoteContext, MAX_FRAME_BYTES,
 } from '../core/host.mjs';
 import { generateSecret, publicKeyOf, signWithSecret, npubEncode } from '../core/identity.mjs';
 import { RemoteHttp } from '../core/remote-http.mjs';
@@ -590,4 +590,19 @@ test('host document body works online without cache permissions, local reads and
     assert.equal(await runHost(args, h.io), EXIT.error);
   }
   assert.deepEqual(seen.map(r => r.op), ['hello', 'sign_nip98', 'hello', 'hello']);
+});
+
+test('only publication allows 60s approval plus relay time and sends once on timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [op, deadline] of [['hello', 30_000], ['nostr_publish', 90_000]]) {
+    const socket = new Socket();
+    const write = t.mock.method(socket, 'write', () => true);
+    const pending = bridgeRequest({ session: TOKEN }, op, {}, { connectImpl: () => socket });
+    socket.emit('connect');
+    t.mock.timers.tick(deadline - 1);
+    assert.equal(socket.destroyed, false);
+    t.mock.timers.tick(1);
+    await assert.rejects(pending, /timed out/);
+    assert.equal(write.mock.callCount(), 1);
+  }
 });
