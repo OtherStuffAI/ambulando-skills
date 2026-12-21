@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { resolveRoutineClient } from './routines.mjs';
-import { normalizeUuid } from './routines-plan.mjs';
+import { normalizeUuid, ROUTINES_SUPPORTED_STORAGE } from './routines-plan.mjs';
 
 const active = row => !row.is_archived && !row.access_removed && !['deleted', 'archived'].includes(row.record_state)
   && !row.archived && !row.archived_at && !row.deleted_at && !row.revoked_at;
@@ -124,15 +124,22 @@ export async function agents(c, options) {
   check(state.workspace_id === c.workspaceId && state.mode === 'standard'
     && state.identity.workspace_id === c.workspaceId && state.identity.app_npub === c.appNpub, 'Invalid workspace');
   const discovery = await c.request('GET', c.base + '/capabilities', { appData: false });
-  c.manifestVersion = String(discovery.storage_manifest_version);
+  const version = String(discovery.storage_manifest_version);
+  const digest = ROUTINES_SUPPORTED_STORAGE[version];
+  check(['7', '8', '9'].includes(version) && discovery.storage_manifest_sha256 === digest,
+    'Unsupported Agents storage profile');
+  check(!options || version === '9',
+    `Workspace upgrade required. Agents create, revise and status require manifest v9 (currently v${version}). Machines remain available.`);
+  c.manifestVersion = version;
   const caps = await c.request('GET', c.base + '/capabilities');
+  const required = options ? ['agent_remote_events', 'agent_machines'] : ['agent_machines'];
   check(caps.contract === 'app-data-v5' && caps.app_slug === 'ambulando' && caps.ready === true
-    && caps.manifest_sha256 && caps.manifest_sha256 === discovery.storage_manifest_sha256
-    && caps.manifest_sha256 === caps.storage_manifest_sha256
-    && String(caps.manifest_version) === c.manifestVersion
-    && caps.read_profile?.verified === true && String(caps.read_profile.version) === c.manifestVersion
-    && ['agent_machines', 'agent_remote_events'].every(name => caps.tables.some(t => t.name === name
-      && t.binding?.verified === true && t.binding.state === 'active')), 'Verified remote approval profile required');
+    && caps.manifest_sha256 === digest && caps.storage_manifest_sha256 === digest
+    && String(caps.storage_manifest_version) === version && String(caps.manifest_version) === version
+    && caps.read_profile?.verified === true && String(caps.read_profile.version) === version
+    && caps.read_profile.selection === 'x-nstack-app-data-manifest-version'
+    && Array.isArray(caps.tables) && required.every(name => caps.tables.some(t => t.name === name
+      && t.binding?.verified === true && t.binding.state === 'active')), 'Verified Agents profile required');
   const members = (await list(c, root + '/members', 'members')).filter(m => active(m.membership)
     && m.membership.workspace_id === c.workspaceId && m.actor.actor_id === m.membership.actor_id);
   const actor = npub => only(members.filter(m => npub && m.actor.npub === npub), 'workspace member').actor;

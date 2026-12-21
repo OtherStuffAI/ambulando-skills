@@ -363,6 +363,7 @@ test('routines step-data set and get auto-resolve host context, enforce anti-spo
     for (const [version, digest] of [
       ['7', '2ab2003e2a4ec6eca74598be63bf9f889925e124aa3c52f420fb3e6860a163f9'],
       ['8', '7f490205ddfcfd5a486dda6809de9a965a705f5113cb68ea0e4beefcdaf8dc09'],
+      ['9', '3e9873ce354fb553d1c301665ec2d81e663a3fddb7ed1b9e2ef3022932b970b3'],
     ])
     verifyRoutinesProfile({
       contract: 'app-data-v5',

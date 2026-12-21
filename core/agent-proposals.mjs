@@ -90,8 +90,8 @@ export async function propose(c, caller, event, data) {
     if (err.status >= 400 && err.status < 500) throw new Error('Proposal rejected. Check configuration and authority.');
     throw new Error('Proposal unconfirmed. Check status and retry unchanged with the same IDs.');
   }
-  const row = result.row;
-  check(result.status === 'committed' && result.client_mutation_id === event && row?.id === event
+  const row = result?.row;
+  check(!result?.unavailable && result?.status === 'committed' && result.client_mutation_id === event && row?.id === event
     && row.workspace_id === c.workspaceId && row.created_by_actor_id === caller
     && Object.entries(data).every(([k,v]) => isDeepStrictEqual(row[k], v)),
   'Unconfirmed proposal. Check status before retrying with the same IDs and file.');

@@ -259,7 +259,7 @@ function buildPatchFromConvenienceFlags(flags, existingPlan) {
   return patch;
 }
 
-/** Verify NStack App Data v5 profile capabilities match pinned Ambulando Routines manifest v6 (storage 6 or 7). */
+/** Verify NStack App Data v5 profile capabilities match pinned Ambulando Routines manifest v6 (storage 6 through 9). */
 export function verifyRoutinesProfile(profile) {
   if (!profile || typeof profile !== 'object') {
     throw new RoutinePlanError('profile_unavailable', 'App Data capabilities response is missing');

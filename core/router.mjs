@@ -572,6 +572,7 @@ export async function main(args, io = {}) {
 ambulando agents create --agent UUID --event UUID --config FILE
 ambulando agents revise --agent UUID --event UUID --previous CHANGE_REQUEST_UUID --revision NEXT_NUMBER --config FILE
 ambulando agents status --agent UUID
+Machines support v7 through v9. Create, revise and status require workspace manifest v9.
 Managed workspace only. All commands support --json. Chief of Staff proposals require owner approval.
 Generate fresh UUIDs for a new agent and each event. Keep agent ID on revision. Retry identical files and IDs only.
 Use a private chmod 600 JSON file without secrets. Match harness/model_id to an offered machine.

@@ -1,3 +1,5 @@
+import { RoutineNStackClient } from '../core/routines.mjs';
+import { ROUTINES_SUPPORTED_STORAGE as pins } from '../core/routines-plan.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
@@ -50,9 +52,9 @@ function fixture(change = '', pages = 1) {
       switch (path.split('/').pop()) {
         case 'state': return { identity, workspace_id, mode: 'standard' };
         case 'capabilities': return { contract: 'app-data-v5', app_slug: 'ambulando', ready: true,
-          manifest_sha256: 'hash', storage_manifest_sha256: 'hash',
+          manifest_sha256: pins[9], storage_manifest_sha256: pins[9],
           manifest_version: 9, storage_manifest_version: 9,
-          read_profile: { verified: true, version: 9 },
+          read_profile: { verified: true, version: 9, selection: 'x-nstack-app-data-manifest-version' },
           tables: [change === 'old' ? 'agent_editions' : 'agent_remote_events', 'agent_machines'].map(name => ({ name, binding: { verified: true, state: 'active' } })) };
         case 'members': return { members };
         case 'scopes': return { scopes: [{ id: randomUUID() }] };
@@ -192,4 +194,89 @@ test('server denial does not echo instructions', async () => {
     return request(method, path, opts);
   };
   await assert.rejects(agents(client, options), { message: 'Proposal denied or unavailable' });
+});
+
+function transport(version) {
+  const { client: server, options, writes } = fixture();
+  const headers = [];
+  const attempts = [];
+  let committed;
+  const client = new RoutineNStackClient({
+    origin: 'https://example.test', workspaceId: server.workspaceId, appNpub: server.appNpub,
+    agentNpub: server.agentNpub, authorize: async () => 'test',
+    async fetchImpl(url, init) {
+      const path = new URL(url).pathname.replace(client.base, server.base);
+      const reader = new Headers(init.headers).get('x-nstack-app-data-manifest-version');
+      if (path.startsWith(server.base)) headers.push(reader);
+      const body = init.body && JSON.parse(init.body);
+      if (path.endsWith('/agent_remote_events/query')) return Response.json({ rows: [committed.row] });
+      const result = await server.request(init.method, path, { body });
+      if (path.endsWith('/capabilities')) {
+        const selected = reader ?? '1';
+        Object.assign(result, {
+          storage_manifest_version: version, storage_manifest_sha256: pins[version],
+          manifest_version: selected, manifest_sha256: pins[selected],
+          read_profile: { ...result.read_profile, version: selected },
+        });
+        if (selected !== '9') result.tables = result.tables.filter(t => t.name === 'agent_machines');
+      }
+      if (path.includes('/rows/')) {
+        attempts.push(init.body);
+        if (!committed) {
+          committed = result;
+          throw new Error('lost receipt');
+        }
+        return Response.json({ ...committed, replayed: true });
+      }
+      return typeof result === 'string' ? new Response(result) : Response.json(result);
+    },
+  });
+  return { client, options, headers, attempts, writes };
+}
+
+for (const version of ['7', '8', '9']) {
+  test('Agents HTTP manifest selection on v' + version, async () => {
+    const { client, options, headers, writes } = transport(version);
+    assert.equal((await agents(client)).machines.length, 1);
+    assert.deepEqual(headers, [null, version, version]);
+    if (version !== '9') {
+      for (const command of ['create', 'revise', 'status']) {
+        await assert.rejects(agents(client, { ...options, command }), /upgrade required.*v9/);
+      }
+      assert.deepEqual(headers.slice(3), [null, null, null]);
+      assert.deepEqual(writes, []);
+    }
+  });
+}
+
+test('v9 lost receipt, byte-identical replay and status through App Data HTTP', async () => {
+  const { client, options, headers, attempts } = transport('9');
+  Object.assign(options.spec, {
+    instructors: ['npub156n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56nqgdssjq'],
+    internet: '24h', instructions: 'Research 🐋',
+  });
+  options.spec.folders.push({ path: '/results', mode: 'read_write' });
+  await assert.rejects(agents(client, options), /unconfirmed/);
+  assert.equal((await agents(client, options)).replayed, true);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0], attempts[1]);
+  assert.deepEqual(JSON.parse(attempts[0]).data.spec, options.spec);
+  const status = await agents(client, { command: 'status', agent: options.agent });
+  assert.equal(status.event_id, options.event);
+  assert.equal(status.action, 'propose');
+  assert.deepEqual(headers, [null,'9','9','9', null,'9','9','9', null,'9','9']);
+});
+
+test('Agents rejects changed storage or reader after discovery before writing', async () => {
+  for (const patch of [{ storage_manifest_version: '8' }, { manifest_sha256: 'unknown' },
+    { storage_manifest_sha256: 'unknown' }, { manifest_version: '7' }]) {
+    const { client, options, writes } = fixture();
+    const request = client.request.bind(client);
+    client.request = async (method, path, opts) => {
+      const result = await request(method, path, opts);
+      return path.endsWith('/capabilities') && !opts ? { ...result, ...patch } : result;
+    };
+    await assert.rejects(agents(client, options), /profile/);
+    assert.deepEqual(writes, []);
+  }
 });

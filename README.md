@@ -261,3 +261,30 @@ ambulando-cli goal-tree add-predecessor "$ID" --workspace "$W" --channel "$C" --
 Review now leads to the selected goal. Use `add-following` for the opposite direction or `add-child` for hierarchy. Use `edit` to change name, description, start, deadline, status, blocker, deliverable or coordinates. Use `link` or `unlink` on the dependent or child with `--relation predecessor|parent --other <id>`. Read again after each change or conflict. Check the saved record before retrying an uncertain write. Tree commands never write legacy Files.
 
 Starting or completing work checks all prerequisites. Reopening a completed goal or adding an unfinished predecessor can return downstream work to waiting in the same save. Explicit blockers remain in place.
+
+## Upgrading managed Agents commands
+
+Both `ambulando` and `ambulando-cli` use the same entry point. Check
+`ambulando agents --help` for `revise` and `status` before migrating scripts.
+The old `create --name ... --machine ... --model ...` draft interface has been
+removed. Use the private JSON configuration shown in help and supply stable
+agent and event UUIDs. Never put credentials in the file.
+
+| Workspace storage | Machines | Create, revise and status | Routines reader |
+| --- | --- | --- | --- |
+| v7 or v8 | Available | Upgrade required | v6 |
+| v9 | Available | Remote approval events | v6 |
+
+For rollout, retire legacy draft writers and distribute a distinctly versioned
+CLI build. Verify both executable paths and help output in each runtime.
+Check machine and Routine reads before and after each approved workspace
+upgrade from v7 to v8 to v9. Verify the pinned storage digest and active
+bindings at each step. Enable submissions only after the guarded NStack
+service and v9 clients are ready. If verification fails, pause submissions
+and retain existing events. Never switch back to draft creation.
+
+After an uncertain submission, use `agents status --agent UUID`. Retry only
+with the same IDs and unchanged file. A replay confirms the original event.
+For requested changes, keep the agent ID, use the change request event as
+`--previous`, increment the revision, and send a new event UUID and full file.
+Only `provisioned` confirms host completion.
