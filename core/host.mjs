@@ -13,13 +13,13 @@
 // remains authoritative: the CLI performs every HTTP request itself.
 //
 // Framing: one request and one response per connection, each a 4-byte big-endian length
-// followed by UTF-8 JSON, at most 512 KiB.
+// followed by UTF-8 JSON, at most 1 MiB.
 //   → {"v":1,"session":"<token>","op":"<op>", ...fields}
 //   ← {"v":1,"ok":true, ...}  |  {"v":1,"ok":false,"code":"<code>","message":"<text>"}
 //
 // Operations used here:
 //   hello        → agent, device, session routing context, operations, expires_at
-//   sign_nip98   {method,url,body_sha256,created_at,source_message_id?} → {authorization, app_npub}
+//   sign_nip98   {method,url,body_sha256,created_at,body_base64?,source_message_id?} → {authorization, app_npub}
 //                The host signs kind 27235 with exactly [u, method, payload?] at created_at.
 //   sign_message {workspace_id,channel_id,thread_id?,message_id?,revision?,mentions_sha256?,
 //                 body,created_at} → {event}
@@ -37,7 +37,7 @@ import { requireId, validateBackend } from './remote-http.mjs';
 
 export const HOST_BRIDGE_VERSION = 'v1';
 export const PROTOCOL_VERSION = 1;
-export const MAX_FRAME_BYTES = 512 * 1024;
+export const MAX_FRAME_BYTES = 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const NIP98_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 export const JOB_KINDS = Object.freeze(['chat', 'task', 'local', 'routine']);
@@ -102,7 +102,7 @@ export function checkSocketPath(path, { uid = typeof process.getuid === 'functio
 
 export function encodeFrame(message) {
   const body = Buffer.from(JSON.stringify(message), 'utf8');
-  if (body.length > MAX_FRAME_BYTES) throw hostError('bad_request', 'host bridge request exceeds 512 KiB');
+  if (body.length > MAX_FRAME_BYTES) throw hostError('bad_request', 'host bridge request exceeds 1 MiB');
   const header = Buffer.alloc(4);
   header.writeUInt32BE(body.length, 0);
   return Buffer.concat([header, body]);
@@ -112,7 +112,7 @@ export function encodeFrame(message) {
 export function decodeFrame(buffer) {
   if (buffer.length < 4) return null;
   const length = buffer.readUInt32BE(0);
-  if (length > MAX_FRAME_BYTES) throw hostError('bridge_protocol', 'host bridge response exceeds 512 KiB');
+  if (length > MAX_FRAME_BYTES) throw hostError('bridge_protocol', 'host bridge response exceeds 1 MiB');
   if (buffer.length < 4 + length) return null;
   if (buffer.length > 4 + length) throw hostError('bridge_protocol', 'host bridge sent trailing data');
   let message;
@@ -144,7 +144,7 @@ export function bridgeRequest(config, op, fields = {}, { timeoutMs = DEFAULT_TIM
     sock.on('error', error => finish(hostError('bridge_unavailable', `host bridge connection failed (${error.code ?? 'error'})`)));
     sock.on('data', chunk => {
       buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > 4 + MAX_FRAME_BYTES) return finish(hostError('bridge_protocol', 'host bridge response exceeds 512 KiB'));
+      if (buffer.length > 4 + MAX_FRAME_BYTES) return finish(hostError('bridge_protocol', 'host bridge response exceeds 1 MiB'));
       let reply;
       try { reply = decodeFrame(buffer); } catch (error) { return finish(error); }
       if (!reply) return;
@@ -246,7 +246,7 @@ function requireCreatedAt(unsigned) {
 }
 
 /** Translate an unsigned NIP-98 event into a `sign_nip98` request, enforcing the session origin locally first. */
-export function nip98Request(unsigned, context, { sourceMessageId } = {}) {
+export function nip98Request(unsigned, context, { sourceMessageId, bodyText } = {}) {
   if ((unsigned.content ?? '') !== '') throw hostError('operation_denied', 'NIP-98 events have empty content');
   const tags = tagMap(unsigned.tags, ['u', 'method', 'payload']);
   const order = (unsigned.tags ?? []).map(tag => tag[0]).join(',');
@@ -262,6 +262,13 @@ export function nip98Request(unsigned, context, { sourceMessageId } = {}) {
   if (payload !== null && !HEX64.test(payload)) throw hostError('operation_denied', 'payload tag must be a sha256 hex digest');
   if (BODY_METHODS.has(method) && payload === null) throw hostError('operation_denied', `${method} requests must carry a payload hash`);
   const fields = { method, url: tags.get('u'), body_sha256: payload, created_at: requireCreatedAt(unsigned) };
+  const stepDataPath = `/api/v5/workspaces/${context.workspace_id}/apps/${context.app_npub}/execution/step-data`;
+  if (method === 'POST' && url.pathname === stepDataPath) {
+    if (typeof bodyText !== 'string' || sha256Hex(bodyText) !== payload) {
+      throw hostError('operation_denied', 'Step data signing requires the exact request body matching the payload digest');
+    }
+    fields.body_base64 = Buffer.from(bodyText, 'utf8').toString('base64');
+  }
   const storage = /^\/api\/v4\/storage\/([^/]+)\/content$/.exec(url.pathname);
   if (storage || sourceMessageId !== undefined) {
     if (!storage || method !== 'GET' || payload !== null || fields.url !== url.origin + url.pathname) {

@@ -495,3 +495,20 @@ test('host binds source message metadata to canonical attachment GETs only', () 
   }
   assert.throws(() => sign(THREAD, content, 'DELETE'), { code: 'operation_denied' });
 });
+
+test('only scoped step-data POSTs carry exact UTF-8 bytes and fit a maximum-size write', () => {
+  const context = hello().context;
+  const path = `${ORIGIN}/api/v5/workspaces/${WS}/apps/${appNpub}/execution/step-data`;
+  const bodyText = JSON.stringify({ action: 'write', data: '🌏'.repeat(131070) });
+  const sign = (url, metadata) => nip98Request({
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [['u', url], ['method', 'POST'], ['payload', sha256Hex(bodyText)]],
+  }, context, metadata);
+  const fields = sign(path, { bodyText });
+  assert.equal(fields.body_base64, Buffer.from(bodyText).toString('base64'));
+  assert.equal(MAX_FRAME_BYTES, 1024 * 1024);
+  assert.deepEqual(decodeFrame(encodeFrame(fields)), fields);
+  assert.throws(() => sign(path), { code: 'operation_denied' });
+  assert.throws(() => sign(path, { bodyText: bodyText + ' ' }), { code: 'operation_denied' });
+  assert.equal(sign(path.replace('step-data', 'history'), { bodyText }).body_base64, undefined);
+});

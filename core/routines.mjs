@@ -499,7 +499,10 @@ export async function resolveRoutineClient({ flags = {}, remoteCtx = null, env =
       authorize: async ({ url, method, bodyText }) => {
         const tags = [['u', url], ['method', method]];
         if (['POST', 'PUT', 'PATCH'].includes(method)) tags.push(['payload', sha256Hex(bodyText ?? '')]);
-        const event = await signChecked(remoteCtx.signEvent, { kind: NIP98_KIND, created_at: now(), tags, content: '', pubkey: pubkeyHex }, pubkeyHex);
+        const signer = remoteCtx.signer === 'host-bridge' && method === 'POST' && url.endsWith('/execution/step-data')
+          ? unsigned => remoteCtx.signEvent(unsigned, { bodyText })
+          : remoteCtx.signEvent;
+        const event = await signChecked(signer, { kind: NIP98_KIND, created_at: now(), tags, content: '', pubkey: pubkeyHex }, pubkeyHex);
         return `Nostr ${Buffer.from(JSON.stringify(event), 'utf8').toString('base64')}`;
       },
     });
