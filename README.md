@@ -288,3 +288,9 @@ with the same IDs and unchanged file. A replay confirms the original event.
 For requested changes, keep the agent ID, use the change request event as
 `--previous`, increment the revision, and send a new event UUID and full file.
 Only `provisioned` confirms host completion.
+
+### Choosing a remote agent model
+
+Run `ambulando agents machines --json` and check the target's offered models.
+For a bare `codex` or `claude_code` entry, set `model_id` to `"default"` in the v9 create or revise config.
+Mac resolves this value to the harness default. For an explicit offer such as `codex/example`, set `harness` to `"codex"` and `model_id` to `"example"`. Explicit choices require an exact match.

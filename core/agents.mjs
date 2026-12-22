@@ -160,7 +160,9 @@ export async function agents(c, options) {
   const recheck = await assignment(c, root, members, owner, caller);
   const offer = only((await machines(c, owner.actor_id)).filter(m => m.binding_id === spec.machine_binding_id), 'machine');
   check(offer.offered, 'Machine has not opted in');
-  check(offer.model_ids.includes(spec.harness + '/' + spec.model_id), 'Model unavailable');
+  // Mac RemoteReview reserves this nonempty v9 wire value for the harness default.
+  const bare = ['codex', 'claude_code'].includes(spec.harness) && spec.model_id === 'default';
+  check(offer.model_ids.includes(bare ? spec.harness : spec.harness + '/' + spec.model_id), 'Model unavailable');
   await recheck();
   return propose(c, caller.actor_id, event, { owner_id: owner.actor_id, agent_id, previous_id,
     revision_no, action: 'propose', reason: '', spec });

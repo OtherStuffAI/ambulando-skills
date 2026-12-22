@@ -8,7 +8,7 @@ import { readConfig } from '../core/agent-proposals.mjs';
 import { mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-function fixture(change = '', pages = 1) {
+function fixture(change = '', pages = 1, models = ['codex/x']) {
   const workspace_id = randomUUID();
   const owner = randomUUID();
   const caller = randomUUID();
@@ -31,7 +31,7 @@ function fixture(change = '', pages = 1) {
     ({ actor: { actor_id, npub }, membership: { actor_id, workspace_id } }));
   const row = { id: randomUUID(), workspace_id, created_at: '2026-01-01', owner_id: owner,
     created_by_actor_id: owner, binding_id: machine, payload: { binding_id: machine,
-      schema: 'ambulando.agent-machine.v1', offered: true, model_ids: ['codex/x'], label: 'Mac', models_reported_at: '' } };
+      schema: 'ambulando.agent-machine.v1', offered: true, model_ids: models, label: 'Mac', models_reported_at: '' } };
   const writes = [];
   const client = {
     workspaceId: workspace_id, base: '/v7', appNpub: 'app', agentNpub: 'caller',
@@ -278,5 +278,21 @@ test('Agents rejects changed storage or reader after discovery before writing', 
     };
     await assert.rejects(agents(client, options), /profile/);
     assert.deepEqual(writes, []);
+  }
+});
+
+test('v9 reserves default for bare Codex and Claude Code offers only', async () => {
+  for (const harness of ['codex', 'claude_code', 'pi']) {
+    for (const offer of [harness, harness + '/default']) {
+      const { client, options, writes } = fixture('', 1, [offer]);
+      Object.assign(options.spec, { harness, model_id: 'default' });
+      if ((offer === harness) === (harness !== 'pi')) {
+        await agents(client, options);
+        assert.equal(writes[0].data.spec.model_id, 'default');
+      } else {
+        await assert.rejects(agents(client, options), /Model unavailable/);
+        assert.equal(writes.length, 0);
+      }
+    }
   }
 });

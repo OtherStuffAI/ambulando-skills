@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Match v9 `default` proposals to bare Codex and Claude Code offers while preserving the value for Mac review.
+
 ## 0.3.1 (local)
 
 - Keep machine discovery on verified storage v7–v9 and Routine reads on the v6 reader. Remote proposals, revisions and their event history require v9. The former direct draft flags are removed. See the managed Agents migration guide in README.md.

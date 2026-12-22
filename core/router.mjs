@@ -576,6 +576,7 @@ Machines support v7 through v9. Create, revise and status require workspace mani
 Managed workspace only. All commands support --json. Chief of Staff proposals require owner approval.
 Generate fresh UUIDs for a new agent and each event. Keep agent ID on revision. Retry identical files and IDs only.
 Use a private chmod 600 JSON file without secrets. Match harness/model_id to an offered machine.
+Use model_id "default" for bare codex or claude_code offers.
 {"machine_binding_id":"UUID","name":"Scout","harness":"codex","model_id":"example","instructions":"Research only","working_folder":"/work/scout","folders":[{"path":"/work/scout","mode":"read_only"}],"internet":"off","instructors":[]}
 Folders allow read_only or read_write. Internet allows off, 24h, 7d or always. Instructors are npubs.
 Approval waits for a target claim. Only provisioned confirms completion. Check reason for changes or failure.`);
