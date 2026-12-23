@@ -396,10 +396,17 @@ const OPERATIONS = {
         const baseVersionId = text(f, 'base_version_id', { required: true });
         const baseHash = text(f, 'base_body_sha256_hex', { required: true });
         if (!/^[0-9a-f]{64}$/i.test(baseHash)) throw remoteError('invalid_argument', '--base-body-sha256-hex must be 64 hex characters');
-        const uploaded = await r.upload(workspace, `${docId}.document.json`, DOC_MIME, docContentBytes(body));
-        Object.assign(request, { storage_object_id: uploaded.object_id, base_version_id: baseVersionId, base_body_sha256_hex: baseHash });
+        Object.assign(request, { base_version_id: baseVersionId, base_body_sha256_hex: baseHash });
       }
       if (Object.keys(request).length === 1) throw remoteError('invalid_argument', 'nothing to update');
+      if (r.ctx.signer === 'host-bridge') {
+        // The host binds the upload and lease to the verified document. Never request raw storage signatures.
+        return r.ctx.updateDoc({ workspace_id: workspace, doc_id: docId, ...request, ...(body !== undefined ? { body } : {}) });
+      }
+      if (body !== undefined) {
+        const uploaded = await r.upload(workspace, `${docId}.document.json`, DOC_MIME, docContentBytes(body));
+        request.storage_object_id = uploaded.object_id;
+      }
       request.lease_token = await r.acquireDocLease(workspace, docId);
       return r.write('PATCH', `${PG}/workspaces/${workspace}/docs/${docId}`, request);
     },

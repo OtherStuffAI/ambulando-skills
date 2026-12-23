@@ -127,7 +127,7 @@ export function decodeFrame(buffer) {
 }
 
 /** Send one request over a fresh connection and return the successful response; host errors are rethrown with their code. */
-export function bridgeRequest(config, op, fields = {}, { timeoutMs = op === 'nostr_publish' ? 90_000 : DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
+export function bridgeRequest(config, op, fields = {}, { timeoutMs = ['nostr_publish', 'doc_update'].includes(op) ? 90_000 : DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
   const frame = encodeFrame({ ...fields, v: PROTOCOL_VERSION, session: config.session, op });
   return new Promise((resolvePromise, reject) => {
     let settled = false;
@@ -155,6 +155,7 @@ export function bridgeRequest(config, op, fields = {}, { timeoutMs = op === 'nos
       const message = typeof reply.message === 'string' ? reply.message.slice(0, 500) : `host bridge refused ${op}`;
       finish(hostError(code, message, {
         op,
+        ...(op === 'doc_update' && code === 'conflict' ? { conflict: true, status: 409 } : {}),
         ...(op === 'routine_step_data' && code === 'step_data_conflict' ? {
           conflict: true, status: 409,
           ...(Number.isSafeInteger(reply.current_revision) ? { details: { current_revision: reply.current_revision } } : {}),
@@ -372,6 +373,19 @@ export async function openHostSession(env = process.env, { request = bridgeReque
   checkSocket(config.socket);
   const hello = validateHello(await request(config, 'hello', {}, requestOptions), config);
   if (hello.expires_at !== null && hello.expires_at <= Math.floor(Date.now() / 1000)) throw hostError('session_expired', 'host bridge session has expired');
+  async function updateDoc(fields) {
+    if (!hello.operations.includes('doc_update')) {
+      throw hostError('unsupported_op', 'Update the Ambulando Mac host to edit documents.');
+    }
+    if (!hello.context.workspace_id || fields.workspace_id !== hello.context.workspace_id) {
+      throw hostError('workspace_denied', 'Document must belong to the job workspace.');
+    }
+    const { result } = await request(config, 'doc_update', fields, requestOptions);
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw hostError('bridge_protocol', 'Missing document update result. Check the revision before retrying.');
+    }
+    return result;
+  }
   async function stepData(body) {
     if (!hello.operations.includes('routine_step_data')) {
       throw hostError('unsupported_op', 'This host does not offer Routine step data');
@@ -405,7 +419,7 @@ export async function openHostSession(env = process.env, { request = bridgeReque
     }
     return { event_id, relays };
   }
-  return { config, hello, stepData, publishNote, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
+  return { config, hello, updateDoc, stepData, publishNote, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
 }
 
 /** The `remote(args, ctx)` context for a host-launched job. Session routing supplies defaults only. */
@@ -422,6 +436,7 @@ export function remoteContext(session, { store = null, fetch } = {}) {
     task: context.task_id ?? null,
     triggerMessage: context.trigger_message_id ?? null,
     signEvent: session.signEvent,
+    updateDoc: session.updateDoc,
     stepData: session.stepData,
     store,
     ...(fetch ? { fetch } : {}),

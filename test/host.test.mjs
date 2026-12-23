@@ -592,9 +592,9 @@ test('host document body works online without cache permissions, local reads and
   assert.deepEqual(seen.map(r => r.op), ['hello', 'sign_nip98', 'hello', 'hello']);
 });
 
-test('only publication allows 60s approval plus relay time and sends once on timeout', async t => {
+test('publication and document edits use longer timeouts without retries', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  for (const [op, deadline] of [['hello', 30_000], ['nostr_publish', 90_000]]) {
+  for (const [op, deadline] of [['hello', 30_000], ['nostr_publish', 90_000], ['doc_update', 90_000]]) {
     const socket = new Socket();
     const write = t.mock.method(socket, 'write', () => true);
     const pending = bridgeRequest({ session: TOKEN }, op, {}, { connectImpl: () => socket });
@@ -605,4 +605,32 @@ test('only publication allows 60s approval plus relay time and sends once on tim
     await assert.rejects(pending, /timed out/);
     assert.equal(write.mock.callCount(), 1);
   }
+});
+
+test('document updates bind captured base and content to one host operation', async () => {
+  reset();
+  handlers.hello = () => hello({ operations: [...hello().operations, 'doc_update'] });
+  handlers.doc_update = () => ({ v: 1, ok: true, result: { doc: { id: JOB, row_version: 3 } } });
+  const h = io();
+  const args = ['docs', 'update', JOB, '--row-version', '2', '--body', 'new text'];
+  assert.notEqual(await runHost(args, h.io), EXIT.ok);
+  assert.equal(await runHost([...args, '--base-version-id', THREAD, '--base-body-sha256-hex', 'f'.repeat(64)], h.io), EXIT.ok, h.err.join());
+  assert.deepEqual(seen.map(req => req.op), ['hello', 'hello', 'doc_update']);
+  assert.deepEqual(seen.at(-1), {
+    v: 1, session: TOKEN, op: 'doc_update', workspace_id: WS, doc_id: JOB, row_version: 2,
+    body: 'new text', base_version_id: THREAD, base_body_sha256_hex: 'f'.repeat(64),
+  });
+  assert.equal(JSON.parse(h.out.at(-1)).doc.row_version, 3);
+});
+
+test('document metadata edits fail closed on older hosts or denial', async () => {
+  reset();
+  const args = ['docs', 'update', JOB, '--row-version', '2', '--title', 'new title'];
+  assert.notEqual(await runHost(args, io().io), EXIT.ok);
+  handlers.hello = () => hello({ operations: [...hello().operations, 'doc_update'] });
+  handlers.doc_update = () => ({ v: 1, ok: false, code: 'operation_denied' });
+  assert.notEqual(await runHost(args, io().io), EXIT.ok);
+  assert.deepEqual(seen.map(req => req.op), ['hello', 'hello', 'doc_update']);
+  assert.equal(seen.at(-1).title, 'new title');
+  assert.equal(seen.at(-1).body, undefined);
 });

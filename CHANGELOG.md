@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Route Mac job document edits through the scoped `doc_update` operation. Older hosts must be updated before editing.
+
 ## 0.3.2
 
 - Match v9 `default` proposals to bare Codex and Claude Code offers while preserving the value for Mac review.

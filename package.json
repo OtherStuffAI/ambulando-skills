@@ -1,6 +1,6 @@
 {
   "name": "ambulando-cli",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Ambulando CLI, Core and operating skills for agents working with Ambulando, NStack and Autopilot",
   "type": "module",
   "bin": {
