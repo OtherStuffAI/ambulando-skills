@@ -49,3 +49,46 @@ Report the exact failing operation and returned code/status. Distinguish unsuppo
 Use authorized credentials only through operations the installed broker actually exposes. Credential resolution depends on reference, owner and workspace; `secret_not_found` alone does not establish export permission or a cache/restart problem. Preserve raw-return-disabled policy. This package does not implement non-exporting credential HTTP requests or safe namespace diagnostics; report that capability gap rather than returning a secret or pretending signing performs a service request. Never widen access to make a request succeed.
 
 Installing the package or skills does not activate server changes. Report source, installed CLI/skills and live harness verification separately; follow the existing platform restart authority.
+
+## NStack v5 deployment example
+
+For NStack v5 use Autopilot's `capabilityNip98Fetch` from `~/code/wm/autopilot/src/mcp/capability-client.ts` in Rick's managed session. Pass the exact absolute URL (including query), HTTP method and a single JSON.stringify body string with application/json. The broker authorizes Rick's NIP-98 signature over the URL, method and SHA-256 of those body bytes. Omit the body for GET. Verify the workspace UUID and canonical app npub under `/api/v5/workspaces/{workspace}/apps/{app}/`. Check response status and read back state before retrying uncertain writes.
+
+For an authorized direct upgrade of a registered compatibility app (use the managed release workflow where required), run with Bun from ~/code/wm/autopilot. Supply the trusted NStack origin, workspace UUID, canonical data app npub, reviewed manifest object, its expected NStack checksum and an existing execution channel and subject UUID. Confirm workspace.manage and check GET manifests for pending stages first. Use the NStack manifest digest, distinct from the HTTP body hash.
+
+```js
+import { capabilityNip98Fetch } from "./src/mcp/capability-client.ts";
+export async function activate(origin, workspace, app, manifest, checksum, channel, subject) {
+  const base = new URL(`/api/v5/workspaces/${workspace}/apps/${app}/`, origin);
+  async function request(method, path, data) {
+    const init = { method, redirect: "error" };
+    if (data !== undefined) {
+      init.headers = { "Content-Type": "application/json" };
+      init.body = JSON.stringify(data);
+    }
+    const response = await capabilityNip98Fetch(new URL(path, base).href, init);
+    const result = await response.json();
+    if (!response.ok) throw Error(`${method} ${path} ${response.status} ${result.code}`);
+    return result;
+  }
+  const before = await request("GET", "manifest");
+  const previous = before.storage_manifest_version;
+  if (manifest.version !== previous + 1) throw Error("Review current version");
+  const staged = await request("PUT", "manifest", { expected_manifest_version: previous, manifest });
+  if (staged.manifest_version !== manifest.version || staged.checksum !== checksum)
+    throw Error("Review staged manifest");
+  const approval = await request("POST", "manifest/approve", {
+    manifest_version: manifest.version, manifest_sha256: checksum
+  });
+  if (approval.approved !== true) throw Error("Approval unconfirmed");
+  const live = await request("GET", "manifest");
+  if (live.storage_manifest_version !== manifest.version || live.storage_manifest_sha256 !== checksum)
+    throw Error("Activation mismatch");
+  const { head } = await request("POST", "execution", {
+    intent: { action: "inspect", channel_id: channel, subject_id: subject }
+  });
+  return { live, head };
+}
+```
+
+Compare head with the expected assignment. A null head means no current assignment. This inspect example requires an execution-enabled app and access to that subject. An inspection failure after approval does not undo activation. Read back before retrying and preserve any additional proofs required for other execution actions.
