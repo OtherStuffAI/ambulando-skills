@@ -267,6 +267,7 @@ export function commandInventory({ runtimeCommands, coreRemote = CORE_REMOTE_DEF
     handlers: modes('host', 'bundled', 'core') });
   add('context', { summary: 'Managed: dispatch routing (bundled). Host bridge: job routing. Standalone: session routing; context set|clear.',
     handlers: modes('host', 'bundled', 'core') });
+  add('session review', { summary: 'Review a trusted agent reply by message UUID in the bound thread', handlers: modes('host', null, null) });
   add('whoami', { summary: 'Agent identity: broker identity when managed, host job agent on the Mac bridge, enrolled identity standalone.',
     handlers: modes('host', 'broker', 'core') });
   for (const [command, summary] of [['agents machines', 'List workspace machines and models'], ['agents status', 'Read latest approval or host event'], ['agents revise', 'Resubmit requested changes'], ['agents create', 'Submit a draft for owner approval']]) {
@@ -632,7 +633,7 @@ Approval waits for a target claim. Only provisioned confirms completion. Check r
       if (args.some(arg => arg === '--as' || arg.startsWith('--as='))) {
         return fail('--as is refused inside a Mac host bridge job: the job runs only as its helper-signed agent.', 'host_bridge_only');
       }
-      if (first === 'host') return (io.runHost ?? defaultRunHost)(args, { env });
+      if (first === 'host' || (first === 'session' && second === 'review')) return (io.runHost ?? defaultRunHost)(args, { env });
       if (['context', 'status', 'whoami'].includes(first)) {
         return (io.runHost ?? defaultRunHost)(['host', first === 'context' ? 'context' : 'status', ...args.slice(1).filter(a => a.startsWith('-'))], { env });
       }

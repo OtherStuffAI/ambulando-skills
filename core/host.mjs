@@ -575,6 +575,20 @@ export async function runHost(args, io = {}) {
       out(JSON.stringify(sub === 'context' ? { ok: true, context: described.context } : described, null, 2));
       return EXIT.ok;
     }
+    if (argv[0] === 'session' && argv[1] === 'review') {
+      if (argv.at(-1) === '--json') argv.pop();
+      if (argv.length !== 3) throw hostError('usage', 'ambulando session review <reply-uuid> [--json]');
+      const message_id = requireIdOr(argv[2], 'reply');
+      const { context, operations } = session.hello;
+      if (!context.workspace_id || !context.channel_id || !context.thread_id) {
+        throw hostError('operation_denied', 'Session review requires a bound thread');
+      }
+      if (!operations.includes('session_review')) throw hostError('unsupported_op', 'This host does not offer session review');
+      const { result } = await (io.request ?? bridgeRequest)(session.config, 'session_review', { message_id }, io.requestOptions);
+      if (result?.message_id !== message_id) throw hostError('bridge_protocol', 'Session reply mismatch');
+      out(JSON.stringify({ ok: true, session: result }, null, 2));
+      return EXIT.ok;
+    }
     if (argv[0] === 'nostr' && argv[1] === 'publish') {
       const values = argv.slice(2);
       if (values.at(-1) === '--json') values.pop();

@@ -634,3 +634,28 @@ test('document metadata edits fail closed on older hosts or denial', async () =>
   assert.equal(seen.at(-1).title, 'new title');
   assert.equal(seen.at(-1).body, undefined);
 });
+
+test('session review requires host capability, exact reply and host approval', async () => {
+  reset();
+  try {
+    const args = ['session', 'review', JOB, '--json'];
+    const denied = async (argv = args) => {
+      const h = io();
+      assert.notEqual(await runHost(argv, h.io), EXIT.ok);
+      assert.deepEqual(h.out, []);
+    };
+    await denied();
+    handlers.hello = () => hello({ operations: [...hello().operations, 'session_review'] });
+    await denied([...args, '--thread', THREAD]);
+    await denied(['session', 'review', 'latest']);
+    assert.equal(seen.filter(r => r.op === 'session_review').length, 0);
+    handlers.session_review = () => ({ v: 1, ok: false, code: 'operation_denied', message: 'untrusted' });
+    await denied();
+    handlers.session_review = () => ({ v: 1, ok: true, result: { message_id: THREAD } });
+    await denied();
+    handlers.session_review = req => ({ v: 1, ok: true, result: { message_id: req.message_id, events: [] } });
+    const h = io();
+    assert.equal(await runHost(args, h.io), EXIT.ok, h.err.join());
+    assert.equal(JSON.parse(h.out[0]).session.message_id, JOB);
+  } finally { reset(); }
+});
