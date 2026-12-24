@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, Socket } from 'node:net';
-import { chmodSync, existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, writeFileSync, existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -633,4 +633,33 @@ test('document metadata edits fail closed on older hosts or denial', async () =>
   assert.deepEqual(seen.map(req => req.op), ['hello', 'hello', 'doc_update']);
   assert.equal(seen.at(-1).title, 'new title');
   assert.equal(seen.at(-1).body, undefined);
+});
+
+test('chat and Routine share scoped content creation without raw storage fallback', async () => {
+  const path = join(dir, 'report.html');
+  writeFileSync(path, '<h1>Report</h1>');
+  const args = ['artefacts', 'create', '--path', path, '--title', 'Report'];
+  reset();
+  assert.notEqual(await runHost(args, io().io), EXIT.ok);
+  assert.deepEqual(seen.map(r => r.op), ['hello']);
+  for (const job_kind of ['chat', 'routine']) {
+    reset();
+    handlers.hello = () => hello({ context: { ...hello().context, job_kind }, operations: [...hello().operations, 'content_create'] });
+    handlers.content_create = req => ({ v: 1, ok: true, result: { [req.kind === 'document' ? 'doc' : 'file']: { id: JOB } } });
+    assert.notEqual(await runHost([...args, '--channel', JOB], io().io), EXIT.ok);
+    assert.notEqual(await runHost([...args, '--workspace', JOB], io().io), EXIT.ok);
+    assert.deepEqual(seen.map(r => r.op), ['hello', 'hello']);
+    const h = io();
+    assert.equal(await runHost(args, h.io), EXIT.ok, h.err.join());
+    assert.deepEqual(seen.at(-1), { v: 1, session: TOKEN, op: 'content_create', workspace_id: WS, channel_id: CHANNEL,
+      kind: 'html', title: 'Report', content_type: 'text/html', base64_data: Buffer.from('<h1>Report</h1>').toString('base64') });
+    assert.equal(await runHost(['files', 'upload', '--path', path], h.io), EXIT.ok, h.err.join());
+    assert.equal(seen.at(-1).kind, 'file');
+    assert.equal(await runHost(['docs', 'create', '--title', 'Report', '--body', 'body'], h.io), EXIT.ok, h.err.join());
+    assert.equal(seen.at(-1).kind, 'document');
+    assert.equal(JSON.parse(Buffer.from(seen.at(-1).base64_data, 'base64')).content_model.content, 'body');
+    handlers.content_create = () => ({ v: 1, ok: false, code: 'operation_denied' });
+    assert.notEqual(await runHost(args, h.io), EXIT.ok);
+    assert.deepEqual(seen.slice(-2).map(r => r.op), ['hello', 'content_create']);
+  }
 });

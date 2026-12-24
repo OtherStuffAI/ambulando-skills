@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Add native HTML artefact creation and use scoped Mac content creation for chat and Routine jobs.
+
 ## 0.3.3
 
 - Route Mac job document edits through the scoped `doc_update` operation. Older hosts must be updated before editing.

@@ -175,8 +175,15 @@ Compatibility limits:
   Human and agent editions require no review. New scheduled Routines start paused. Saving a version never assigns
   execution or enables scheduling. List and show report `approval_required: false`
   in place of `approved` and `decision_id`. Historical records remain in NStack.
+- `ambulando artefacts create --path report.html --title "Daily report" --json`
+  creates a private channel File with native HTML artefact metadata. Supply one
+  self-contained UTF-8 page (4 MiB maximum). Mac chat and Routine jobs require
+  a host advertising `content_create` for artefacts, file uploads and new Docs.
+  The job workspace and channel are fixed. The 1 MiB bridge frame includes
+  base64 and headers, so keep uploads below 750 KiB. If a response is lost,
+  check the channel before retrying. Standalone Core uses its selected channel.
 - Commands listed as planned in `commands --json` (`agents list`,
-  `artefacts create`, `canvas read`, `triggers list`) exit 69 with
+  `canvas read`, `triggers list`) exit 69 with
   `not_implemented`.
 - `topics` needs a managed session: the topic index reads through the
   capability broker only.

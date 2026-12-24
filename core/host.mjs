@@ -127,7 +127,7 @@ export function decodeFrame(buffer) {
 }
 
 /** Send one request over a fresh connection and return the successful response; host errors are rethrown with their code. */
-export function bridgeRequest(config, op, fields = {}, { timeoutMs = ['nostr_publish', 'doc_update'].includes(op) ? 90_000 : DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
+export function bridgeRequest(config, op, fields = {}, { timeoutMs = ['nostr_publish', 'doc_update', 'content_create'].includes(op) ? 90_000 : DEFAULT_TIMEOUT_MS, connectImpl = connect } = {}) {
   const frame = encodeFrame({ ...fields, v: PROTOCOL_VERSION, session: config.session, op });
   return new Promise((resolvePromise, reject) => {
     let settled = false;
@@ -373,6 +373,22 @@ export async function openHostSession(env = process.env, { request = bridgeReque
   checkSocket(config.socket);
   const hello = validateHello(await request(config, 'hello', {}, requestOptions), config);
   if (hello.expires_at !== null && hello.expires_at <= Math.floor(Date.now() / 1000)) throw hostError('session_expired', 'host bridge session has expired');
+  async function createContent(fields) {
+    if (!hello.operations.includes('content_create')) {
+      throw hostError('unsupported_op', 'Update the Ambulando Mac host to create channel content.');
+    }
+    if (!hello.context.workspace_id || fields.workspace_id !== hello.context.workspace_id ||
+        !hello.context.channel_id || fields.channel_id !== hello.context.channel_id) {
+      throw hostError('scope_denied', 'Content must belong to the job workspace and channel.');
+    }
+    const { result } = await request(config, 'content_create', fields, requestOptions);
+    const record = fields.kind === 'document' ? result?.doc : result?.file;
+    if (!record?.id || (record.channel_id && record.channel_id !== fields.channel_id) ||
+        (record.workspace_id && record.workspace_id !== fields.workspace_id)) {
+      throw hostError('bridge_protocol', 'Missing or mismatched content result. Check the channel before retrying.');
+    }
+    return result;
+  }
   async function updateDoc(fields) {
     if (!hello.operations.includes('doc_update')) {
       throw hostError('unsupported_op', 'Update the Ambulando Mac host to edit documents.');
@@ -419,7 +435,7 @@ export async function openHostSession(env = process.env, { request = bridgeReque
     }
     return { event_id, relays };
   }
-  return { config, hello, updateDoc, stepData, publishNote, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
+  return { config, hello, createContent, updateDoc, stepData, publishNote, signEvent: hostSignEvent(config, hello, { request, requestOptions }) };
 }
 
 /** The `remote(args, ctx)` context for a host-launched job. Session routing supplies defaults only. */
@@ -436,6 +452,7 @@ export function remoteContext(session, { store = null, fetch } = {}) {
     task: context.task_id ?? null,
     triggerMessage: context.trigger_message_id ?? null,
     signEvent: session.signEvent,
+    createContent: session.createContent,
     updateDoc: session.updateDoc,
     stepData: session.stepData,
     store,
