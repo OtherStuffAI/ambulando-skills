@@ -1,9 +1,13 @@
 ---
 name: ambulando-artefacts
-description: Create, read, revise and review channel-owned Ambulando Docs/Artefacts, including documents, whiteboards, interactive HTML and editable System Flows. Use for chat artefact panel context, requested generated content in artefacts, and new artefact output without requiring a canvas; use artifacts for explicit legacy WApp reading/output and ambulando-canvas for canvas layout.
+description: Use Quick Data for interactive HTML Files with persistent notes, choices, checklists or participant feedback. Create, read, revise and review channel-owned Ambulando Docs/Artefacts, including documents, whiteboards, interactive HTML and editable System Flows. Use for chat artefact panel context, requested generated content in artefacts, and new artefact output without requiring a canvas; use artifacts for explicit legacy WApp reading/output and ambulando-canvas for canvas layout.
 ---
 
 # Channel-owned Ambulando artefacts
+
+## Quick Data for interactive Files
+
+For interactive channel Files, offer instant edits with automatic persistence. Choose shared state or participant responses before designing controls. Read [Quick Data](references/quick-data.md) and adapt the [tested HTML example](references/quick-data.html) before coding. Keep native review comments for ordinary visual review.
 
 ## Native Flight Deck handoff
 

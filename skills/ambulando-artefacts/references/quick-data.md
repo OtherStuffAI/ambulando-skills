@@ -1,0 +1,41 @@
+# Quick Data for interactive channel Files
+
+Start with [Field journal](quick-data.html). Publish as a self-contained HTML File through the normal private File workflow. Keep the same channel, File ID and stable key across revisions. A copied File starts a different data scope. Confirm support in the actual viewer. Android 241 (98354f6d, QuickDataStore, QuickDataBridge and quick-data.js) injects window.ambulando.data. A browser preview alone cannot prove persistence.
+
+## Choose the audience first
+
+- Shared group state uses await db.get(key) returning data or undefined and await db.set(key, value) replacing the whole value. Anyone with applicable write permission can change it. Use small independent keys. Read before writing for version tracking. Avoid concurrent readers changing the bridge version during an edit. This is optimistic concurrency, with no atomic merge guarantee.
+- Participant feedback uses const replies = db.collection("votes") then await replies.list(), await replies.add({choice}), await replies.update(id, {choice}) or await replies.delete(id). Rows expose id, version, createdBy, mine and data. List before mutations, edit only mine. Separate responses can be visible to others. Never promise anonymity or privacy. Multiple adds create separate rows. Reconcile ambiguous adds by a stable submission ID in data before retrying. Surface duplicates.
+- Use names matching `[a-zA-Z0-9_.:-]{1,128}` and JSON objects under 32768 UTF-8 bytes. Keep secrets out. If a list query fails, show the error. Never treat it as empty.
+
+## Make it feel immediate
+
+At 360px use one clear headline, generous spacing, readable contrast, a restrained accent and 48px targets. Show the selected state, count or preview synchronously, including aria-pressed for toggles. Keep focus and scrolling stable. Use standalone button type=button outside forms. Android can intercept links and clicks inside forms. Keep overlays off controls and test actual taps with the host guard.
+
+Render before reading. Track edits per field. Restore only untouched fields and reconcile conflicting drafts. Queue taps immediately, debounce typing about 350ms and serialize snapshots, coalescing newer edits. Never require Save, reload or a blocking spinner. Show quiet pending feedback. Only confirm the latest matching readback. On timeout, conflict or failure retain edits and re-read before retrying. Show changed remote content for an explicit decision. A missing bridge means persistence is unavailable. Closing can discard queued or in-flight work. Unload handlers cannot guarantee a flush. Test immediate close separately from reopen after confirmation.
+
+## Independent agent readback
+
+From Autopilot in an authorized managed session use capabilityNip98Fetch from ./src/mcp/capability-client.ts. Verify the trusted NStack origin, workspace, canonical data app npub, channel and saved File ID first. For reviewed profile 11 use this read-only query. The live service required the complete index including item_key. A denied or incomplete query proves nothing about saved state.
+
+```js
+async function readShared(fetchSigned, origin, workspace, app, channel, file, key) {
+  const filters = {container_id: channel, artefact_id: file, item_key: key};
+  const where = Object.entries(filters).map(([column, value]) => ({column, op:"eq", value}));
+  const url = origin + "/api/v5/workspaces/" + workspace + "/apps/" + app + "/tables/quick_data_values/query";
+  const response = await fetchSigned(url, {
+    method:"POST",
+    headers:{"Content-Type":"application/json", "x-nstack-app-data-manifest-version":"11"},
+    body:JSON.stringify({where, order:[{column:"id", direction:"asc"}], limit:100})
+  });
+  if (!response.ok) throw Error("Query failed " + response.status);
+  const {rows, has_more} = await response.json();
+  if (has_more !== false || !Array.isArray(rows) || rows.length > 1) throw Error("Unexpected result");
+  if (!rows.length) return undefined;
+  const [row] = rows;
+  if (!Object.entries(filters).every(([k,v]) => row[k] === v)) throw Error("Wrong scope");
+  return {version:row.row_version, data:JSON.parse(row.payload_json)};
+}
+```
+
+Compare expected fields privately and report only necessary evidence. File revision and row version are independent. For participant records query quick_data_responses with collection_name instead of item_key and follow after while has_more, checking scope and created_by_actor_id.
