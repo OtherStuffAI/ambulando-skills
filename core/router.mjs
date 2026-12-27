@@ -136,6 +136,7 @@ const PLANNED = [
   ['triggers list', 'List Autopilot triggers (no documented Autopilot route)'],
 ];
 const BUILTIN = [
+  ['diff', 'Compare OLD.json NEW.json offline by JSON Pointer [--json]'],
   ['help', 'Show help (--json for machine-readable help)'],
   ['commands', 'List every command, its handler in each mode, aliases and legacy path (--json)'],
   ['capabilities', 'Report installed capabilities and the detected execution mode (--json)'],
@@ -531,6 +532,24 @@ export async function main(args, io = {}) {
     if (first === '--version' || first === '-V') { out(readJson(join(root, 'package.json')).version); return 0; }
     if (!(io.nodeSupported ?? nodeSupported)()) {
       return fail(`Node.js >=${MIN_NODE.join('.')} is required (found ${process.versions.node}).`, 'unsupported_node');
+    }
+    if (first === 'diff') {
+      const usage = `${prog} diff OLD.json NEW.json [--json]`;
+      if (args.includes('--help') || args.includes('-h')) {
+        const help = 'Offline snapshot comparison. Object keys sorted, arrays positional. JSON Pointer paths ("" for root). Missing sides omitted in JSON. Both outcomes exit 0. No history lookup.';
+        out(json ? JSON.stringify({ ok: true, usage, help }) : usage + '\n' + help);
+        return 0;
+      }
+      const files = args.slice(1).filter(arg => arg !== '--json');
+      if (files.length !== 2 || files.some(file => file.startsWith('-'))) return fail(usage, 'usage');
+      const { diffFiles, formatDiff } = await import('./diff.mjs');
+      try {
+        const result = diffFiles(...files);
+        out(json ? JSON.stringify(result) : formatDiff(result));
+        return 0;
+      } catch (error) {
+        return fail(error.message, 'diff_error');
+      }
     }
     const runtimeLoader = io.loadRuntime ?? loadRuntime;
     const bunVersion = () => (io.bunVersion ?? defaultBunVersion)();

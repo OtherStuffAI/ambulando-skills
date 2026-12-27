@@ -39,3 +39,9 @@ async function readShared(fetchSigned, origin, workspace, app, channel, file, ke
 ```
 
 Compare expected fields privately and report only necessary evidence. File revision and row version are independent. For participant records query quick_data_responses with collection_name instead of item_key and follow after while has_more, checking scope and created_by_actor_id.
+
+## Compare saved snapshots
+
+Save two authorized readbacks of the same scope and key privately as OLD.json and NEW.json. Compare the same layer in each (for example, just the decoded data). Run `ambulando diff OLD.json NEW.json` offline or append `--json` for changes with JSON Pointer paths and before/after values. The empty path means the root. Missing sides are omitted, while explicit nulls remain. Objects compare in sorted key order and arrays by position. Align participant rows by stable ID first if order is irrelevant. Protect output like the originals.
+
+A current read and row version cannot reconstruct overwritten values. Two snapshots show net changes only. They cannot establish intermediate edits, authors or timing. Retain authorized snapshots or a separate audit log when history matters. Preserve original numeric tokens during capture because earlier rounding cannot be undone.
