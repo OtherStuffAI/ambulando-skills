@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Compare offline JSON snapshots or retained NStack row versions with `ambulando diff`. Quick Data comparisons decode the saved payload.
+
 ## 0.3.4
 
 - Add native HTML artefact creation and use scoped Mac content creation for chat and Routine jobs.

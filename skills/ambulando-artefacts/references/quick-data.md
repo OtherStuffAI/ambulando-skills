@@ -45,3 +45,15 @@ Compare expected fields privately and report only necessary evidence. File revis
 Save two authorized readbacks of the same scope and key privately as OLD.json and NEW.json. Compare the same layer in each (for example, just the decoded data). Run `ambulando diff OLD.json NEW.json` offline or append `--json` for changes with JSON Pointer paths and before/after values. The empty path means the root. Missing sides are omitted, while explicit nulls remain. Objects compare in sorted key order and arrays by position. Align participant rows by stable ID first if order is irrelevant. Protect output like the originals.
 
 A current read and row version cannot reconstruct overwritten values. Two snapshots show net changes only. They cannot establish intermediate edits, authors or timing. Retain authorized snapshots or a separate audit log when history matters. Preserve original numeric tokens during capture because earlier rounding cannot be undone.
+
+## Compare retained Quick Data revisions
+
+Use the verified workspace, data app npub and row UUID from the scoped query. Keep the returned row.id alongside row_version. The item key, File ID and File revision identify different things.
+
+```sh
+ambulando-cli diff --workspace "$WORKSPACE" --app "$APP" --namespace ambulando --table quick_data_values --record "$ROW_ID" --from 2 --to latest --json
+```
+
+Use quick_data_responses for participant rows. The namespace must match the manifest app_slug. For actor-scoped tables NStack resolves the caller's own ID scope. Supply the row ID or ACTOR_UUID/ID to verify the owner too. Use positive row versions. Omitting --to selects the last retained version across pages. Quick Data compares decoded payload_json only. Other tables compare whole rows. Protect the output as private data.
+
+Managed reads require the bound workspace and broker. Standalone uses the enrolled identity and backend. Host jobs require bridge authorization. Access denial, disabled history, missing versions and invalid payloads fail explicitly. Enabling history cannot recover prior edits. For two existing snapshots use `ambulando diff OLD.json NEW.json [--json]` offline.

@@ -423,3 +423,10 @@ export async function run(args, { env = process.env } = {}) {
     return error instanceof UsageError ? 2 : exitCodeFor(error.code, error.status);
   }
 }
+
+export async function historyIdentity(env) {
+  const home = ambulandoHome(env);
+  const id = requireIdentity(home, {}, env);
+  return { npub: id.npub, backend: id.entry?.backend || env.AMBULANDO_BACKEND,
+    signEvent: await signerFor(home, id, env) };
+}

@@ -4,8 +4,7 @@ function snapshot(file) {
   const bytes = readFileSync(file);
   try {
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return JSON.parse(source, (_, value, context) =>
-      typeof value === 'number' ? JSON.rawJSON(context.source) : value);
+    return parseSnapshot(source);
   } catch {
     throw new Error(`Invalid UTF-8 JSON in ${file}`);
   }
@@ -27,6 +26,15 @@ function record(value) {
 }
 
 export function diffFiles(oldFile, newFile) {
+  return compare(snapshot(oldFile), snapshot(newFile));
+}
+
+export function parseSnapshot(source) {
+  return JSON.parse(source, (_, value, context) =>
+    typeof value === 'number' ? JSON.rawJSON(context.source) : value);
+}
+
+export function compare(oldValue, newValue) {
   const changes = [];
   function visit(path, before, after) {
     if (before === after) return;
@@ -46,7 +54,7 @@ export function diffFiles(oldFile, newFile) {
       changes.push({ op, path, before, after });
     }
   }
-  visit('', snapshot(oldFile), snapshot(newFile));
+  visit('', oldValue, newValue);
   return { ok: true, changed: changes.length > 0, changes };
 }
 

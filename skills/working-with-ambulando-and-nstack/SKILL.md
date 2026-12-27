@@ -96,3 +96,15 @@ export async function activate(origin, workspace, app, manifest, checksum, chann
 ```
 
 Compare head with the expected assignment. A null head means no current assignment. This inspect example requires an execution-enabled app and access to that subject. An inspection failure after approval does not undo activation. Read back before retrying and preserve any additional proofs required for other execution actions.
+
+## Compare retained Quick Data revisions
+
+Use the verified workspace, data app npub and row UUID from the scoped query. Keep the returned row.id alongside row_version. The item key, File ID and File revision identify different things.
+
+```sh
+ambulando-cli diff --workspace "$WORKSPACE" --app "$APP" --namespace ambulando --table quick_data_values --record "$ROW_ID" --from 2 --to latest --json
+```
+
+Use quick_data_responses for participant rows. The namespace must match the manifest app_slug. For actor-scoped tables NStack resolves the caller's own ID scope. Supply the row ID or ACTOR_UUID/ID to verify the owner too. Use positive row versions. Omitting --to selects the last retained version across pages. Quick Data compares decoded payload_json only. Other tables compare whole rows. Protect the output as private data.
+
+Managed reads require the bound workspace and broker. Standalone uses the enrolled identity and backend. Host jobs require bridge authorization. Access denial, disabled history, missing versions and invalid payloads fail explicitly. Enabling history cannot recover prior edits. For two existing snapshots use `ambulando diff OLD.json NEW.json [--json]` offline.
