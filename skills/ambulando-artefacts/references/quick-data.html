@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Field journal</title>
+<style>
+body{margin:0;background:#f6f4eb;color:#173d35;font:17px/1.5 system-ui}
+main{max-width:32rem;margin:auto;padding:8vh 6vw}
+h1{font:2.4rem Georgia;margin:.3em 0}
+textarea,button{display:block;box-sizing:border-box;width:100%;padding:14px;border:1px solid #608074;border-radius:14px;font:inherit;margin:10px 0}
+button{background:#174f43;color:white;min-height:48px}
+[hidden]{display:none}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<main>
+<small>FIELD JOURNAL · SHARED</small>
+<h1>What stood out?</h1>
+<label for="note">Note for the group</label>
+<textarea id="note" rows="6" maxlength="3000"></textarea>
+<div role="status" id="state">Opening…</div>
+<pre id="remote"></pre>
+<button type="button" id="retry" hidden>Retry</button>
+</main>
+<script>
+const db = window.ambulando?.data;
+const note = document.querySelector("#note");
+const state = document.querySelector("#state");
+const retry = document.querySelector("#retry");
+const remote = document.querySelector("#remote");
+const key = "journal.v1";
+let base, revision = 0, confirmed = 0, busy = false, timer;
+function status(message) { state.textContent = message; }
+async function sync(check = false) {
+  if (busy || !db || (!check && !retry.hidden)) return;
+  busy = true;
+  retry.hidden = true;
+  remote.textContent = "";
+  try {
+    if (check) {
+      const row = await db.get(key);
+      if (row !== undefined && typeof row?.text !== "string") throw Error();
+      const previous = base;
+      base = row?.text;
+      if (!revision) {
+        note.value = base ?? "";
+        return status("Ready");
+      }
+      if (base === note.value) {
+        confirmed = revision;
+        return status("Saved ✓");
+      }
+      if (previous !== base) {
+        remote.textContent = "Current shared note\n" + (base ?? "(missing)");
+        retry.textContent = "Replace with my draft";
+        retry.hidden = false;
+        return status("Shared note changed. Compare before replacing.");
+      }
+    }
+    if (timer || revision === confirmed) return;
+    const sent = revision, text = note.value;
+    status("Saving… Keep open");
+    await db.set(key, {text});
+    if ((await db.get(key))?.text !== text) throw Error();
+    base = text;
+    confirmed = sent;
+    if (sent === revision) status("Saved ✓");
+  } catch {
+    status("Save unconfirmed. Keep this page open.");
+    retry.textContent = "Retry";
+    retry.hidden = false;
+  } finally {
+    busy = false;
+    if (retry.hidden && !timer && revision !== confirmed) void sync();
+  }
+}
+note.oninput = () => {
+  revision++;
+  if (!db || !retry.hidden) return;
+  status("Pending… Keep open");
+  clearTimeout(timer);
+  timer = setTimeout(() => { timer = null; void sync(); }, 350);
+};
+retry.onclick = () => void sync(true);
+if (db) void sync(true);
+else status("Quick Data unavailable. Edits here will be lost on close.");
+</script>
+</html>

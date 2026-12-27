@@ -1,9 +1,13 @@
 ---
 name: working-with-ambulando-and-nstack
-description: Start Ambulando/NStack work by resolving the current operating context, discovering supported CLI operations, reading chats and attachments, and choosing the relevant record workflow. Load before acting on NStack-delivered requests.
+description: Use Quick Data for interactive HTML Files with persistent notes, choices, checklists or participant feedback. Start Ambulando/NStack work by resolving the current operating context, discovering supported CLI operations, reading chats and attachments, and choosing the relevant record workflow. Load before acting on NStack-delivered requests.
 ---
 
 # Working with Ambulando and NStack
+
+## Quick Data for interactive Files
+
+For interactive channel Files, offer instant edits with automatic persistence. Choose shared state or participant responses before designing controls. Load `ambulando-artefacts` and read its references/quick-data.md for the Android bridge, mobile autosave example and independent agent readback.
 
 Load this skill as Step 1 before acting on an Ambulando/NStack request. Read the full workflow; a skill catalogue entry alone does not load its instructions.
 
