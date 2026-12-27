@@ -16,16 +16,39 @@ Render before reading. Track edits per field. Restore only untouched fields and 
 
 ## Independent agent readback
 
-From Autopilot in an authorized managed session use capabilityNip98Fetch from ./src/mcp/capability-client.ts. Verify the trusted NStack origin, workspace, canonical data app npub, channel and saved File ID first. For reviewed profile 11 use this read-only query. The live service required the complete index including item_key. A denied or incomplete query proves nothing about saved state.
+From Autopilot in an authorized managed session use capabilityNip98Fetch from ./src/mcp/capability-client.ts. Verify the trusted NStack origin, workspace, canonical data app npub, channel and saved File ID first. Discover and verify v11 or v12 before reading. Only v12 enables retained history for these tables. The live service required the complete index including item_key. A denied or incomplete query proves nothing about saved state.
 
 ```js
 async function readShared(fetchSigned, origin, workspace, app, channel, file, key) {
+  const pins = {
+  '11': 'ccc7be8e9782ec933a4e047f4276626a487ac36366bdb63eec60b44a1e974597',
+  '12': '5ff384cad77cb3b36f48e786c79576457493bc6c93c8e97f73e742b4abac41eb',
+  };
+  const base = origin + "/api/v5/workspaces/" + workspace + "/apps/" + app;
+  async function capabilities(headers) {
+    const res = await fetchSigned(base + "/capabilities", {method:"GET", headers});
+    if (!res.ok) throw Error("Capabilities failed " + res.status);
+    return res.json();
+  }
+  const storage = await capabilities({});
+  const version = String(storage.storage_manifest_version);
+  if (!Object.hasOwn(pins, version) || storage.storage_manifest_sha256 !== pins[version])
+    throw Error("Unreviewed storage");
+  const headers = {"x-nstack-app-data-manifest-version":version};
+  const caps = await capabilities(headers);
+  if (caps.contract !== "app-data-v5" || caps.app_slug !== "ambulando" || caps.ready !== true ||
+      String(caps.storage_manifest_version) !== version || caps.storage_manifest_sha256 !== pins[version] ||
+      String(caps.manifest_version) !== version || caps.manifest_sha256 !== pins[version] ||
+      caps.read_profile?.verified !== true || String(caps.read_profile.version) !== version ||
+      caps.read_profile.selection !== "x-nstack-app-data-manifest-version" ||
+      !caps.tables.some(t => t.name === "quick_data_values" && t.binding?.verified === true && t.binding.state === "active"))
+    throw Error("Unverified Quick Data profile");
   const filters = {container_id: channel, artefact_id: file, item_key: key};
   const where = Object.entries(filters).map(([column, value]) => ({column, op:"eq", value}));
-  const url = origin + "/api/v5/workspaces/" + workspace + "/apps/" + app + "/tables/quick_data_values/query";
+  const url = base + "/tables/quick_data_values/query";
   const response = await fetchSigned(url, {
     method:"POST",
-    headers:{"Content-Type":"application/json", "x-nstack-app-data-manifest-version":"11"},
+    headers:{"Content-Type":"application/json", ...headers},
     body:JSON.stringify({where, order:[{column:"id", direction:"asc"}], limit:100})
   });
   if (!response.ok) throw Error("Query failed " + response.status);
@@ -34,11 +57,11 @@ async function readShared(fetchSigned, origin, workspace, app, channel, file, ke
   if (!rows.length) return undefined;
   const [row] = rows;
   if (!Object.entries(filters).every(([k,v]) => row[k] === v)) throw Error("Wrong scope");
-  return {version:row.row_version, data:JSON.parse(row.payload_json)};
+  return {id:row.id, version:row.row_version, data:JSON.parse(row.payload_json)};
 }
 ```
 
-Compare expected fields privately and report only necessary evidence. File revision and row version are independent. For participant records query quick_data_responses with collection_name instead of item_key and follow after while has_more, checking scope and created_by_actor_id.
+Compare expected fields privately and report only necessary evidence. File revision and row version are independent. For participant records verify the binding for and query quick_data_responses with collection_name instead of item_key and follow after while has_more, checking scope and created_by_actor_id.
 
 ## Compare saved snapshots
 

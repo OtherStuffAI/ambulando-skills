@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { agents } from '../core/agents.mjs';
 import { readConfig } from '../core/agent-proposals.mjs';
-import { mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, symlinkSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 function fixture(change = '', pages = 1, models = ['codex/x']) {
@@ -218,7 +218,7 @@ function transport(version) {
           manifest_version: selected, manifest_sha256: pins[selected],
           read_profile: { ...result.read_profile, version: selected },
         });
-        if (selected !== '9') result.tables = result.tables.filter(t => t.name === 'agent_machines');
+        if (!['9', '11', '12'].includes(selected)) result.tables = result.tables.filter(t => t.name === 'agent_machines');
       }
       if (path.includes('/rows/')) {
         attempts.push(init.body);
@@ -234,12 +234,12 @@ function transport(version) {
   return { client, options, headers, attempts, writes };
 }
 
-for (const version of ['7', '8', '9']) {
+for (const version of ['7', '8', '9', '11', '12']) {
   test('Agents HTTP manifest selection on v' + version, async () => {
     const { client, options, headers, writes } = transport(version);
     assert.equal((await agents(client)).machines.length, 1);
     assert.deepEqual(headers, [null, version, version]);
-    if (version !== '9') {
+    if (['7', '8'].includes(version)) {
       for (const command of ['create', 'revise', 'status']) {
         await assert.rejects(agents(client, { ...options, command }), /upgrade required.*v9/);
       }
@@ -249,23 +249,32 @@ for (const version of ['7', '8', '9']) {
   });
 }
 
-test('v9 lost receipt, byte-identical replay and status through App Data HTTP', async () => {
-  const { client, options, headers, attempts } = transport('9');
-  Object.assign(options.spec, {
-    instructors: ['npub156n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56nqgdssjq'],
-    internet: '24h', instructions: 'Research 🐋',
+for (const version of ['9', '11', '12']) {
+  test('v' + version + ' revise uses the selected profile', async () => {
+    const { client, options, attempts } = transport(version);
+    const previous = randomUUID();
+    await assert.rejects(agents(client, { ...options, command: 'revise', previous, revision: '2' }), /unconfirmed/);
+    assert.equal(JSON.parse(attempts[0]).data.previous_id, previous);
   });
-  options.spec.folders.push({ path: '/results', mode: 'read_write' });
-  await assert.rejects(agents(client, options), /unconfirmed/);
-  assert.equal((await agents(client, options)).replayed, true);
-  assert.equal(attempts.length, 2);
-  assert.equal(attempts[0], attempts[1]);
-  assert.deepEqual(JSON.parse(attempts[0]).data.spec, options.spec);
-  const status = await agents(client, { command: 'status', agent: options.agent });
-  assert.equal(status.event_id, options.event);
-  assert.equal(status.action, 'propose');
-  assert.deepEqual(headers, [null,'9','9','9', null,'9','9','9', null,'9','9']);
-});
+
+  test('v' + version + ' lost receipt, byte-identical replay and status through App Data HTTP', async () => {
+    const { client, options, headers, attempts } = transport(version);
+    Object.assign(options.spec, {
+      instructors: ['npub156n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56nqgdssjq'],
+      internet: '24h', instructions: 'Research 🐋',
+    });
+    options.spec.folders.push({ path: '/results', mode: 'read_write' });
+    await assert.rejects(agents(client, options), /unconfirmed/);
+    assert.equal((await agents(client, options)).replayed, true);
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[0], attempts[1]);
+    assert.deepEqual(JSON.parse(attempts[0]).data.spec, options.spec);
+    const status = await agents(client, { command: 'status', agent: options.agent });
+    assert.equal(status.event_id, options.event);
+    assert.equal(status.action, 'propose');
+    assert.deepEqual(headers, [null, version, version, version, null, version, version, version, null, version, version]);
+  });
+}
 
 test('Agents rejects changed storage or reader after discovery before writing', async () => {
   for (const patch of [{ storage_manifest_version: '8' }, { manifest_sha256: 'unknown' },
@@ -294,5 +303,36 @@ test('v9 reserves default for bare Codex and Claude Code offers only', async () 
         assert.equal(writes.length, 0);
       }
     }
+  }
+});
+
+test('Quick Data guide discovers the reviewed reader and rejects storage drift before querying', async () => {
+  const guide = readFileSync(new URL('../skills/ambulando-artefacts/references/quick-data.md', import.meta.url), 'utf8');
+  const source = guide.match(/async function readShared[^]*?\n}/)[0];
+  const read = Function('return ' + source)();
+  for (const version of ['11', '12']) {
+    let drift = false;
+    let queries = 0;
+    const selection = 'x-nstack-app-data-manifest-version';
+    const request = async (url, { headers, method }) => {
+      if (method === 'POST') {
+        assert.equal(headers[selection], version);
+        queries++;
+        return Response.json({ has_more: false, rows: [{ container_id: 'c', artefact_id: 'f', item_key: 'k',
+          id: 'row', row_version: 2, payload_json: '{}' }] });
+      }
+      const storage = { storage_manifest_version: version, storage_manifest_sha256: pins[version] };
+      if (!headers[selection]) return Response.json(storage);
+      assert.equal(headers[selection], version);
+      return Response.json({ ...storage, ready: true, contract: 'app-data-v5', app_slug: 'ambulando',
+        manifest_version: version, manifest_sha256: drift ? pins[9] : pins[version],
+        read_profile: { verified: true, selection, version },
+        tables: [{ name: 'quick_data_values', binding: { verified: true, state: 'active' } }] });
+    };
+    const query = () => read(request, 'https://example.test', 'w', 'a', 'c', 'f', 'k');
+    assert.deepEqual(await query(), { id: 'row', version: 2, data: {} });
+    drift = true;
+    await assert.rejects(query(), /Unverified/);
+    assert.equal(queries, 1);
   }
 });

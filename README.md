@@ -290,7 +290,9 @@ agent and event UUIDs. Never put credentials in the file.
 | Workspace storage | Machines | Create, revise and status | Routines reader |
 | --- | --- | --- | --- |
 | v7 or v8 | Available | Upgrade required | v6 |
-| v9 | Available | Remote approval events | v6 |
+| v9, v11 or v12 | Available | Remote approval events | v6 |
+
+Quick Data supports current reads on v11 and v12. Retained history starts with v12. See the [verified readback example](skills/ambulando-artefacts/references/quick-data.md).
 
 For rollout, retire legacy draft writers and distribute a distinctly versioned
 CLI build. Verify both executable paths and help output in each runtime.

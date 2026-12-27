@@ -126,10 +126,10 @@ export async function agents(c, options) {
   const discovery = await c.request('GET', c.base + '/capabilities', { appData: false });
   const version = String(discovery.storage_manifest_version);
   const digest = ROUTINES_SUPPORTED_STORAGE[version];
-  check(['7', '8', '9'].includes(version) && discovery.storage_manifest_sha256 === digest,
+  check(['7', '8', '9', '11', '12'].includes(version) && discovery.storage_manifest_sha256 === digest,
     'Unsupported Agents storage profile');
-  check(!options || version === '9',
-    `Workspace upgrade required. Agents create, revise and status require manifest v9 (currently v${version}). Machines remain available.`);
+  check(!options || ['9', '11', '12'].includes(version),
+    `Workspace upgrade required. Agents create, revise and status require manifest v9, v11 or v12 (currently v${version}). Machines remain available.`);
   c.manifestVersion = version;
   const caps = await c.request('GET', c.base + '/capabilities');
   const required = options ? ['agent_remote_events', 'agent_machines'] : ['agent_machines'];

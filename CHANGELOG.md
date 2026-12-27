@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Verify Ambulando v11 and v12 storage for Agents and Routines. Discover the reviewed Quick Data reader before querying saved values.
+
 ## 0.3.5
 
 - Compare offline JSON snapshots or retained NStack row versions with `ambulando diff`. Quick Data comparisons decode the saved payload.

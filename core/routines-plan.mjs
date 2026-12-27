@@ -14,6 +14,8 @@ export const ROUTINES_SUPPORTED_STORAGE = Object.freeze({
   '7': ROUTINES_AGENTS_MANIFEST_DIGEST,
   '8': '7f490205ddfcfd5a486dda6809de9a965a705f5113cb68ea0e4beefcdaf8dc09',
   '9': '3e9873ce354fb553d1c301665ec2d81e663a3fddb7ed1b9e2ef3022932b970b3',
+  '11': 'ccc7be8e9782ec933a4e047f4276626a487ac36366bdb63eec60b44a1e974597',
+  '12': '5ff384cad77cb3b36f48e786c79576457493bc6c93c8e97f73e742b4abac41eb',
 });
 export const EXPECTED_DATA_FIELD_TYPES = Object.freeze(['text', 'number', 'percentage', 'list']);
 export const STEP_DATA_MAX_BYTES = 524_288;

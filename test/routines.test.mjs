@@ -726,3 +726,15 @@ test('runs reports ledger outcomes with per-step results and errors, and rejects
   assert.equal(tampered.ledger.entries.length, 0);
   assert.equal(mock.tables.routine_decisions.size, 0);
 });
+
+for (const [version, digest] of Object.entries({
+  '11': 'ccc7be8e9782ec933a4e047f4276626a487ac36366bdb63eec60b44a1e974597',
+  '12': '5ff384cad77cb3b36f48e786c79576457493bc6c93c8e97f73e742b4abac41eb',
+})) {
+  test('Routines retains verified v6 reader on storage v' + version, () => {
+    const caps = { ...validCapabilities(), storage_manifest_version: version, storage_manifest_sha256: digest };
+    verifyRoutinesProfile(caps);
+    assert.throws(() => verifyRoutinesProfile({ ...caps, storage_manifest_sha256: ROUTINES_MANIFEST_DIGEST }));
+    assert.throws(() => verifyRoutinesProfile({ ...caps, manifest_version: version }));
+  });
+}
