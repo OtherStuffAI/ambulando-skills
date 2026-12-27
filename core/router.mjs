@@ -111,7 +111,7 @@ const CORE_SPELLING = {
 const CORE_REMOTE_DEFAULT = ['service', 'workspaces list', 'me', 'scopes list', 'channels list', 'channel show', 'members list',
   'threads list', 'thread show', 'thread read', 'message show', 'chat send', 'chat reply', 'chat edit', 'tasks list',
   'tasks show', 'tasks create', 'tasks update', 'tasks state', 'tasks comment', 'tasks comments', 'docs list', 'docs show',
-  'docs create', 'docs update', 'docs comment', 'docs comments', 'files list', 'files show', 'files upload',
+  'docs create', 'docs update', 'docs comment', 'docs comments', 'files list', 'files show', 'files upload', 'artefacts create',
   'files download', 'attachment download', 'approvals list', 'search', 'sync', 'sync status',
   ...ROUTINE_SUBCOMMANDS.map(([name]) => name)];
 // Local Core runtime commands (core/runtime.mjs `commands`). Used when the runtime cannot be loaded.
@@ -132,7 +132,7 @@ const IDENTITY_FREE = new Set(['init', 'start', 'stop', 'doctor', 'device', 'ide
 // Proposed public names without an implementation in any mode. Reported, never routed.
 const PLANNED = [
   ['agents list', 'List agents and their devices'],
-  ['artefacts create', 'Create a channel artefact'], ['canvas read', 'Read a canvas'],
+  ['canvas read', 'Read a canvas'],
   ['triggers list', 'List Autopilot triggers (no documented Autopilot route)'],
 ];
 const BUILTIN = [
@@ -248,6 +248,8 @@ export function commandInventory({ runtimeCommands, coreRemote = CORE_REMOTE_DEF
   };
   const modes = (host, managed, standalone) => ({ [MODES.host]: host, [MODES.managed]: managed, [MODES.standalone]: standalone });
 
+  add('artefacts create', { summary: 'Create a self-contained HTML artefact (--path, --title)', group: 'content',
+    handlers: modes('host', null, 'core-remote') });
   add('nostr publish', { summary: 'Request Mac approval to publish a kind 1 note as the bound bot',
     handlers: modes('host', null, null) });
   for (const [command, summary] of BUILTIN) add(command, { summary, handlers: modes('builtin', 'builtin', 'builtin') });

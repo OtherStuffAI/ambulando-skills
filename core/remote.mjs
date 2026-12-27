@@ -198,6 +198,13 @@ class Remote {
     return this.http.request(method, path, { body, query });
   }
 
+  createContent(workspace, channel, kind, title, contentType, bytes, options = {}) {
+    return this.ctx.createContent({
+      workspace_id: workspace, channel_id: channel, kind, title, content_type: contentType,
+      base64_data: bytes.toString('base64'), ...options,
+    });
+  }
+
   async upload(workspace, fileName, contentType, bytes) {
     if (bytes.byteLength > MAX_UPLOAD_BYTES) throw remoteError('file_too_large', `uploads are limited to ${MAX_UPLOAD_BYTES} bytes`);
     const prepared = await this.write('POST', `${PG}/workspaces/${workspace}/storage/prepare`, { file_name: fileName, content_type: contentType, size_bytes: bytes.byteLength });
@@ -374,7 +381,11 @@ const OPERATIONS = {
       const workspace = r.workspace(f);
       const channel = r.channel(f);
       const title = text(f, 'title', { required: true });
-      const uploaded = await r.upload(workspace, `${title.replace(/[^\w.-]+/g, '-').slice(0, 80) || 'document'}.document.json`, DOC_MIME, docContentBytes(text(f, 'body', { required: true })));
+      const bytes = docContentBytes(text(f, 'body', { required: true }));
+      if (r.ctx.signer === 'host-bridge') {
+        return r.createContent(workspace, channel, 'document', title, DOC_MIME, bytes, { summary: text(f, 'summary') });
+      }
+      const uploaded = await r.upload(workspace, `${title.replace(/[^\w.-]+/g, '-').slice(0, 80) || 'document'}.document.json`, DOC_MIME, bytes);
       return r.write('POST', `${PG}/workspaces/${workspace}/channels/${channel}/docs`, {
         title, storage_object_id: uploaded.object_id,
         ...(text(f, 'summary') !== undefined ? { summary: text(f, 'summary') } : {}),
@@ -427,6 +438,35 @@ const OPERATIONS = {
   'docs comments': { summary: 'All comments on a document', run: (r, f, [id]) => r.readAll(`${r.ws(f)}/docs/${requireId(id, 'document')}/comments`, { limit: 200 }, 'comments', { workspace: r.workspace(f) }) },
   'files list': { summary: 'Files in a channel', run: (r, f) => r.read(`${r.ws(f)}/channels/${r.channel(f)}/files`, { archived: f.archived ? 'true' : undefined, limit: 200 }, { workspace: r.workspace(f) }) },
   'files show': { summary: 'File metadata', run: (r, f, [id]) => r.read(`${r.ws(f)}/files/${requireId(id, 'file')}`, {}, { workspace: r.workspace(f) }) },
+  'artefacts create': {
+    summary: 'Create a self-contained HTML artefact (--path, --title)',
+    mutation: true,
+    async run(r, f) {
+      const workspace = r.workspace(f);
+      const channel = r.channel(f);
+      const path = text(f, 'path', { required: true });
+      const title = text(f, 'title') ?? basename(path);
+      if ((text(f, 'type') ?? 'html') !== 'html' || title.length > 200) {
+        throw remoteError('invalid_argument', 'Expected HTML and a title of at most 200 characters');
+      }
+      const info = await stat(path);
+      if (!info.isFile() || info.size > 4 * 1024 * 1024) {
+        throw remoteError('invalid_argument', 'Expected a regular HTML file of at most 4 MiB');
+      }
+      const bytes = await readFile(path);
+      if (!bytes.length || bytes.includes(0) || !Buffer.from(bytes.toString('utf8')).equals(bytes)) {
+        throw remoteError('invalid_argument', 'Expected non-empty UTF-8 HTML');
+      }
+      if (r.ctx.signer === 'host-bridge') {
+        return r.createContent(workspace, channel, 'html', title, 'text/html', bytes);
+      }
+      const uploaded = await r.upload(workspace, 'index.html', 'text/html', bytes);
+      return r.write('POST', `${PG}/workspaces/${workspace}/channels/${channel}/files`, {
+        storage_object_id: uploaded.object_id, display_name: title,
+        metadata: { html_artifact: true, artefact: { schema_version: 1, type: 'html', format_version: 1, editor_id: 'builtin.html' } },
+      });
+    },
+  },
   'files upload': {
     summary: 'Upload a local file to a channel (--path, --name, --content-type)',
     mutation: true,
@@ -439,6 +479,10 @@ const OPERATIONS = {
       const channel = r.channel(f);
       const name = text(f, 'name') ?? basename(path);
       const folder = text(f, 'folder');
+      if (r.ctx.signer === 'host-bridge') {
+        return r.createContent(workspace, channel, 'file', name, text(f, 'content_type') ?? 'application/octet-stream',
+          await readFile(path), { description: text(f, 'description'), folder_id: folder ? requireId(folder, 'folder') : undefined });
+      }
       const uploaded = await r.upload(workspace, name, text(f, 'content_type') ?? 'application/octet-stream', await readFile(path));
       return r.write('POST', `${PG}/workspaces/${workspace}/channels/${channel}/files`, {
         storage_object_id: uploaded.object_id, display_name: name,

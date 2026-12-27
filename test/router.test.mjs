@@ -85,7 +85,8 @@ test('inventory is accurate per mode: no unimplemented command is advertised as 
     'session', 'sessions list', 'pipelines list', 'apps list', 'scheduler jobs', 'skills update', 'commands', 'capabilities']) {
     assert.ok(names.includes(required), required);
   }
-  for (const planned of ['agents list', 'artefacts create', 'canvas read', 'triggers list']) {
+  assert.equal(by('artefacts create').handlers['host-bridge'], 'host');
+  for (const planned of ['agents list', 'canvas read', 'triggers list']) {
     assert.equal(by(planned).available, false, planned);
     assert.deepEqual(Object.values(by(planned).handlers), [null, null, null]);
   }
